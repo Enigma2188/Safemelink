@@ -62,6 +62,14 @@ export const VoiceProtectionStorage = {
     }
   },
 
+  async saveDuration(userId: string, durationMinutes: VoiceProtectionDurationMinutes) {
+    // Never write a cached passphrase while changing the duration.
+    await AsyncStorage.mergeItem(
+      getAccountStorageKey(userId, 'voice-protection'),
+      JSON.stringify({ durationMinutes }),
+    );
+  },
+
   async save(userId: string, settings: VoiceProtectionSettings) {
     await AsyncStorage.setItem(
       getAccountStorageKey(userId, 'voice-protection'),

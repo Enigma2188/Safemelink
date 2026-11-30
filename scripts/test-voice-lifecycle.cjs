@@ -22,6 +22,7 @@ function fixture({ confirmStart = true, hangStop = false, deferPermission = fals
   let remoteQueries = 0;
   const events = {};
   let appState;
+  let currentAppState = 'active';
   let running = false;
   let nativeState = 'inactive';
   let starts = 0;
@@ -69,7 +70,7 @@ function fixture({ confirmStart = true, hangStop = false, deferPermission = fals
     '@/services/VoiceRecognitionCapabilities': { logVoiceEngineError() {} },
     react: { useRef: (value) => { const ref = { current: value }; refs.push(ref); return ref; }, useCallback: (fn) => fn,
       useEffect: (fn) => effects.push(fn), useLayoutEffect: (fn) => effects.push(fn) },
-    'react-native': { Platform: { OS: 'android' }, AppState: { addEventListener: (_type, fn) => { appState = fn; return { remove() { appState = undefined; } }; } } },
+    'react-native': { Platform: { OS: 'android' }, AppState: { get currentState() { return currentAppState; }, addEventListener: (_type, fn) => { appState = fn; return { remove() { appState = undefined; } }; } } },
     'expo-speech-recognition': { ExpoSpeechRecognitionModule: native, useSpeechRecognitionEvent: (event, fn) => {
       events[event] = (payload = {}) => fn({ safemelinkGeneration: nativeGeneration, ...payload });
     } },
@@ -128,7 +129,7 @@ function fixture({ confirmStart = true, hangStop = false, deferPermission = fals
     enable() { running = true; settings.enabled = true; runtime.allowRecognitionStart('account-A'); runtime.notifySettingsChanged('account-A'); },
     stopWithStaleSettings() { runtime.requestRecognitionStop('account-A'); runtime.notifySettingsChanged('account-A'); appState?.('active'); },
     disable() { runtime.requestRecognitionStop('account-A'); settings.enabled = false; running = false; runtime.notifySettingsChanged('account-A'); },
-    appState: (state) => appState?.(state),
+    appState(state) { currentAppState = state; appState?.(state); },
     loseEngine: () => { nativeState = 'inactive'; },
     loseService: () => { running = false; },
     unmount: () => cleanups.forEach((cleanup) => cleanup()),

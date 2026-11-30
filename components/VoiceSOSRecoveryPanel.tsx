@@ -46,7 +46,10 @@ export function VoiceSOSRecoveryPanel({ userId }: { userId: string | null }) {
       if (!current()) return;
       setResult(null);
       setMessage(`Chiusure recuperate: ${recovered.completed.length}. Ancora da verificare: ${recovered.unresolved}.`);
-    } catch { if (current()) setMessage('Recupero non completato. Le richieste sono conservate; ripeti la verifica.'); }
+    } catch {
+      if (current()) setMessage('Recupero non completato. Le richieste sono conservate. Ripeti la verifica.');
+      return;
+    }
     finally { if (current()) { pending.current = false; setBusy(false); } }
     if (current()) await verify();
   };
@@ -61,12 +64,18 @@ export function VoiceSOSRecoveryPanel({ userId }: { userId: string | null }) {
         if (pending.current || owner.current !== userId || revision.current !== capturedRevision || !mounted.current) return;
         const request = ++revision.current;
         const current = () => mounted.current && owner.current === userId && revision.current === request;
-        pending.current = true; setBusy(true); setMessage('Verifica della chiusura in corso…');
-        void closeVerifiedVoiceSOS(userId, remoteId, current).then(() => {
-          if (current()) { setResult(null); setMessage('Chiusura confermata. Controllo degli altri blocchi…'); }
-        }).catch(() => {
-          if (current()) setMessage('Chiusura non confermata. La richiesta eventualmente salvata resta conservata. Riprova la verifica o apri la Home.');
-        }).finally(() => { if (current()) { pending.current = false; setBusy(false); void verify(); } });
+        pending.current = true; setBusy(true); setResult(null); setMessage('Verifica della chiusura in corso…');
+        void (async () => {
+          try {
+            await closeVerifiedVoiceSOS(userId, remoteId, current);
+          } catch {
+            if (current()) setMessage('Chiusura non confermata. Ripeti la verifica o apri la Home.');
+            return;
+          } finally {
+            if (current()) { pending.current = false; setBusy(false); }
+          }
+          if (current()) await verify();
+        })();
       } },
     ]);
   };
@@ -76,6 +85,7 @@ export function VoiceSOSRecoveryPanel({ userId }: { userId: string | null }) {
     <Pressable accessibilityRole="button" disabled={!userId || busy} onPress={() => void verify()} style={{ minHeight: 48, padding: 12 }}>
       <Text style={{ color: '#BDE9FF', fontWeight: '700' }}>{busy ? 'OPERAZIONE IN CORSO…' : 'VERIFICA SOS'}</Text>
     </Pressable>
+    {!!message && <Text accessibilityLiveRegion="polite" selectable style={{ color: '#FFFFFF' }}>{message}{result?.reason ? `\nCodice: ${result.reason}` : ''}</Text>}
     {!!result && <Text selectable style={{ color: '#FFFFFF' }}>
       {`Registro SOS: ${result.attempt?.phase ?? 'assente'} · riferimento locale ${result.attempt?.eventId ? 'presente' : 'assente'} · remoto ${result.attempt?.remoteId ? 'presente' : 'assente'}\nEventi locali attivi: ${result.localActiveCount ?? '?'} · chiusure pendenti: ${result.pendingClosures ?? '?'}${result.closureCheckFailed ? ' (verifica non riuscita)' : ''}`}
     </Text>}
@@ -85,7 +95,6 @@ export function VoiceSOSRecoveryPanel({ userId }: { userId: string | null }) {
         <Text style={{ color: '#FFD28E', fontWeight: '700' }}>RIPRENDI CHIUSURE GIÀ RICHIESTE</Text>
       </Pressable>
     </>}
-    {!!message && <Text accessibilityLiveRegion="polite" selectable style={{ color: '#FFFFFF' }}>{message}{result?.reason ? `\nCodice: ${result.reason}` : ''}</Text>}
     {result?.kind === 'active' && result.remoteActiveId ? <>
       <Text style={{ color: '#FFFFFF' }}>SOS rilevato: {result.remoteActiveId.slice(0, 8)}. Può essere presente sul server anche se manca nella Home.</Text>
       <Pressable accessibilityRole="button" disabled={busy} onPress={confirmClose} style={{ minHeight: 48, padding: 12 }}>

@@ -26,6 +26,7 @@ async function saveAfterUnmount({ enabled = false, stopConfirmed = true } = {}) 
   const active = { current: true };
   const context = {
     exports: {}, userId: 'account-A', passphraseDraft: 'new phrase',
+    activationInFlightRef: { current: false }, deactivationInFlightRef: { current: false },
     saveInFlightRef: { current: false }, refreshGenerationRef: { current: 0 },
     screenGenerationRef: { current: 1 }, screenActiveRef: active,
     settingsRef: { current: stored }, VOICE_SETTINGS_SAVE_TIMEOUT_MS: 5000,

@@ -205,6 +205,8 @@ jobs:
           node scripts/test-recovery-concurrency.cjs
           node scripts/test-sos-close-intent.cjs
           node scripts/test-voice-recovery-panel.cjs
+          node scripts/test-voice-passphrase-refresh-race.cjs
+          node scripts/test-voice-foreground-restore.cjs
 
       - name: Prepare pinned offline Vosk model and validate lab
         run: |

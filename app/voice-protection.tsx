@@ -132,7 +132,7 @@ export default function VoiceProtectionScreen() {
   const [now, setNow] = useState(Date.now());
   const screenActiveRef = useRef(false);
   const screenGenerationRef = useRef(0);
-  const refreshInFlightRef = useRef(false);
+  const refreshInFlightRef = useRef<symbol | null>(null);
   const refreshRequestedRef = useRef(false);
   const refreshGenerationRef = useRef(0);
   const saveInFlightRef = useRef(false);
@@ -142,6 +142,16 @@ export default function VoiceProtectionScreen() {
   const settingsRefreshPendingRef = useRef(false);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const passphraseEditRevisionRef = useRef(0);
+  const passphraseDraftDirtyRef = useRef(false);
+
+  useEffect(() => {
+    passphraseEditRevisionRef.current += 1;
+    passphraseDraftDirtyRef.current = false;
+    setPassphraseDraft('');
+    setPassphraseVisible(false);
+    setPassphraseSaveFeedback(null);
+  }, [userId]);
 
   useEffect(() => {
     setRecognitionState(VoiceProtectionRuntime.getRecognitionState(userId));
@@ -188,9 +198,11 @@ export default function VoiceProtectionScreen() {
       return;
     }
 
-    refreshInFlightRef.current = true;
+    const request = Symbol();
+    refreshInFlightRef.current = request;
     const refreshGeneration = refreshGenerationRef.current + 1;
     refreshGenerationRef.current = refreshGeneration;
+    const passphraseEditRevision = passphraseEditRevisionRef.current;
 
     if (!userId) {
       if (screenActiveRef.current) {
@@ -200,7 +212,7 @@ export default function VoiceProtectionScreen() {
         setLoadError(null);
         setIsLoading(false);
       }
-      refreshInFlightRef.current = false;
+      refreshInFlightRef.current = null;
       return;
     }
 
@@ -217,7 +229,7 @@ export default function VoiceProtectionScreen() {
         storedSettings.expiresAt !== null &&
         new Date(storedSettings.expiresAt).getTime() <= Date.now();
       const shouldReconcileStoppedState =
-        storedSettings.enabled && (hasExpired || !VoiceProtectionService.isRunning() || VoiceProtectionRuntime.isRecognitionStopped(userId));
+        storedSettings.enabled && (hasExpired || VoiceProtectionRuntime.isRecognitionStopped(userId));
       const reconciledSettings: VoiceProtectionSettings = shouldReconcileStoppedState
         ? {
             ...storedSettings,
@@ -245,8 +257,12 @@ export default function VoiceProtectionScreen() {
         refreshGenerationRef.current === refreshGeneration
       ) {
         setSettings(reconciledSettings);
-        setPassphraseDraft(reconciledSettings.passphrase);
-        setMicrophoneState(reconciledSettings.enabled &&
+        // A background refresh must not replace a phrase typed while it ran.
+        if (passphraseEditRevisionRef.current === passphraseEditRevision &&
+          !passphraseDraftDirtyRef.current && !saveInFlightRef.current) {
+          setPassphraseDraft(reconciledSettings.passphrase);
+        }
+        setMicrophoneState(reconciledSettings.enabled && VoiceProtectionService.isRunning() &&
           VoiceProtectionRuntime.getRecognitionState(userId) === 'listening' ? 'ready' : 'off');
       }
     } catch (error) {
@@ -259,19 +275,19 @@ export default function VoiceProtectionScreen() {
             ? error.message
             : 'Impossibile caricare le impostazioni di Protezione Vocale.';
         setSettings(DEFAULT_VOICE_PROTECTION_SETTINGS);
-        setPassphraseDraft('');
+        if (!passphraseDraftDirtyRef.current) setPassphraseDraft('');
         setMicrophoneState('error');
         setLoadError(errorMessage);
         setMessage(errorMessage);
       }
     } finally {
-      refreshInFlightRef.current = false;
-      if (screenActiveRef.current) {
-        setIsLoading(false);
-      }
-      if (refreshRequestedRef.current && screenActiveRef.current) {
-        refreshRequestedRef.current = false;
-        void refreshState(false);
+      if (refreshInFlightRef.current === request) {
+        refreshInFlightRef.current = null;
+        if (screenActiveRef.current) setIsLoading(false);
+        if (refreshRequestedRef.current && screenActiveRef.current) {
+          refreshRequestedRef.current = false;
+          void refreshState(false);
+        }
       }
     }
   }, [userId]);
@@ -301,6 +317,7 @@ export default function VoiceProtectionScreen() {
       return () => {
         refreshGenerationRef.current += 1;
         refreshRequestedRef.current = false;
+        refreshInFlightRef.current = null;
         screenActiveRef.current = false;
       };
     }, [refreshState]),
@@ -345,7 +362,7 @@ export default function VoiceProtectionScreen() {
       setMessage('Disattiva Protezione Vocale prima di modificare la parola d’ordine.');
       return;
     }
-    if (saveInFlightRef.current) {
+    if (saveInFlightRef.current || activationInFlightRef.current || deactivationInFlightRef.current) {
       console.info('[VoiceProtection] salvataggio ignorato: operazione già in corso');
       return;
     }
@@ -422,6 +439,7 @@ export default function VoiceProtectionScreen() {
       ) {
         refreshGenerationRef.current += 1;
         setSettings(storedSettings);
+        passphraseDraftDirtyRef.current = false;
         setPassphraseDraft(storedSettings.passphrase);
         setMessage('Parola d’ordine salvata soltanto su questo dispositivo.');
         setPassphraseSaveFeedback({
@@ -461,7 +479,7 @@ export default function VoiceProtectionScreen() {
   };
 
   const activateProtection = async () => {
-    if (activationInFlightRef.current || deactivationInFlightRef.current) {
+    if (saveInFlightRef.current || activationInFlightRef.current || deactivationInFlightRef.current) {
       return;
     }
     if (!userId) {
@@ -770,30 +788,32 @@ export default function VoiceProtectionScreen() {
   };
 
   const setDuration = async (durationMinutes: VoiceProtectionDurationMinutes) => {
-    if (settings.enabled || !userId) {
-      return;
-    }
+    if (!userId || settingsRef.current.enabled || saveInFlightRef.current ||
+        activationInFlightRef.current || deactivationInFlightRef.current) return;
 
-    const previousSettings = settingsRef.current;
-    const updatedSettings = { ...previousSettings, durationMinutes };
+    const generation = screenGenerationRef.current;
+    const current = () => activeUserIdRef.current === userId &&
+      screenActiveRef.current && screenGenerationRef.current === generation;
+    saveInFlightRef.current = true;
+    setIsSaving(true);
     refreshGenerationRef.current += 1;
-    setSettings(updatedSettings);
     try {
       await runWithTimeout(
-        VoiceProtectionStorage.save(userId, updatedSettings),
+        VoiceProtectionStorage.saveDuration(userId, durationMinutes),
         VOICE_SETTINGS_SAVE_TIMEOUT_MS,
         'Il salvataggio locale non risponde. Riprova.',
       );
-      setSettings(updatedSettings);
-    } catch (error) {
-      if (screenActiveRef.current) {
-        setSettings(previousSettings);
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : 'Impossibile salvare la durata della protezione.',
-        );
+      if (current()) {
+        refreshGenerationRef.current += 1;
+        setSettings(previous => ({ ...previous, durationMinutes }));
       }
+    } catch (error) {
+      if (current()) {
+        setMessage(error instanceof Error ? error.message : 'Impossibile salvare la durata della protezione.');
+      }
+    } finally {
+      saveInFlightRef.current = false;
+      if (screenActiveRef.current) setIsSaving(false);
     }
   };
 
@@ -975,6 +995,8 @@ export default function VoiceProtectionScreen() {
               autoCapitalize="none"
               editable={!settings.enabled && !isSaving}
               onChangeText={(value) => {
+                passphraseEditRevisionRef.current += 1;
+                passphraseDraftDirtyRef.current = true;
                 setPassphraseDraft(value);
                 setPassphraseSaveFeedback(null);
               }}
@@ -1026,7 +1048,7 @@ export default function VoiceProtectionScreen() {
           <View style={styles.durationGrid}>
             {DURATION_OPTIONS.map((option) => (
               <Pressable
-                disabled={settings.enabled || !userId}
+                disabled={settings.enabled || isSaving || !userId}
                 key={option.value}
                 onPress={() => void setDuration(option.value)}
                 style={[

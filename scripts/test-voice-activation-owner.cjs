@@ -14,6 +14,7 @@ async function run(stage) {
   const settings = { enabled: false, durationMinutes: 60, passphrase: 'phrase-A', enabledAt: null, expiresAt: null };
   const context = {
     exports: {}, userId: 'A', settings, settingsRef: { current: settings }, activeUserIdRef: owner,
+    saveInFlightRef: { current: false },
     activationInFlightRef: { current: false }, deactivationInFlightRef: { current: false },
     activationCancellationRef: { current: 0 }, refreshGenerationRef: { current: 0 },
     settingsRefreshPendingRef: { current: false }, VOICE_SETTINGS_SAVE_TIMEOUT_MS: 8000,

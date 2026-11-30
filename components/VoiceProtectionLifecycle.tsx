@@ -250,11 +250,21 @@ export function VoiceProtectionLifecycle() {
     }
     VoiceProtectionRuntime.setRecognitionState(targetUserId, 'starting');
     if (!VoiceProtectionService.isRunning()) {
+      // Android can recreate a microphone foreground service when the app returns
+      // to the foreground. Keep the original expiry and recheck SOS on resume.
+      if (AppState.currentState !== 'active') {
+        reportMissingService(targetUserId);
+        return;
+      }
       let restored = false;
       try { restored = await VoiceProtectionService.restoreListeningService(targetUserId, current); }
       catch { console.warn('[VoiceProtection] ripristino servizio foreground fallito'); }
       if (!current()) return;
       if (!restored) {
+        if (AppState.currentState !== 'active') {
+          reportMissingService(targetUserId);
+          return;
+        }
         await disableProtection(targetUserId, 'start');
         return;
       }

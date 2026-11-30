@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
-function fixture() {
+function fixture(fail = false) {
   let index = 0, user = 'A', tree, alert, result = { kind: 'active', attemptId: null, remoteActiveId: 'remote', reason: 'remote_active' };
   const slots = [], effects = [], calls = { inspect: 0, close: 0, clear: 0, notify: 0 };
   const hooks = {
@@ -18,8 +18,8 @@ function fixture() {
     'react-native': { Alert: { alert: (...args) => { alert = args; } }, Pressable: 'button', Text: 'text', View: 'view' },
     'expo-router': { Link: 'link' },
     '@/services/VoiceSOSRecoveryActions': { inspectVoiceRecovery: async () => { calls.inspect++; return result; },
-      retryRequestedVoiceClosures: async () => { calls.reconcile = (calls.reconcile ?? 0) + 1; return { completed: [], unresolved: 0 }; },
-      voiceRecoveryMessage: r => r.reason, closeVerifiedVoiceSOS: async (_u, _id, current) => { assert.ok(current()); calls.close++; } },
+      retryRequestedVoiceClosures: async () => { calls.reconcile = (calls.reconcile ?? 0) + 1; if (fail) throw Error('offline'); return { completed: [], unresolved: 0 }; },
+      voiceRecoveryMessage: r => r.reason, closeVerifiedVoiceSOS: async (_u, _id, current) => { assert.ok(current()); calls.close++; if (fail) throw Error('offline'); } },
     '@/services/VoiceProtectionRuntime': { VoiceProtectionRuntime: { clearVerifiedSuspension: async () => { calls.clear++; return true; }, notifySettingsChanged: () => { calls.notify++; } } },
   };
   const exports = {};
@@ -36,7 +36,7 @@ function fixture() {
     return find(node.props?.children, label);
   }
   render(); render();
-  return { calls, render, setUser: value => { user = value; render(); render(); }, setResult: value => { result = value; },
+  return { calls, render, message: () => { render(); return text(tree); }, setUser: value => { user = value; render(); render(); }, setResult: value => { result = value; },
     click: label => { render(); const button = find(tree, label); assert.ok(button, label); assert.ok(!button.props.disabled); button.props.onPress(); },
     confirmation: () => alert?.[2]?.find(item => item.text === 'Sì, emergenza terminata')?.onPress };
 }
@@ -54,5 +54,14 @@ function fixture() {
   pending.click('VERIFICA SOS'); await flush(); assert.equal(pending.calls.reconcile, undefined);
   pending.click('RIPRENDI CHIUSURE'); await flush(); assert.equal(pending.calls.reconcile, 1);
   assert.equal(pending.calls.close, 0); assert.equal(pending.calls.inspect, 2);
+  const failure = fixture(true);
+  failure.setResult({ kind: 'active', remoteActiveId: 'remote', pendingClosures: 1 });
+  failure.click('VERIFICA SOS'); await flush();
+  failure.click('RIPRENDI CHIUSURE'); await flush();
+  assert.match(failure.message(), /Recupero non completato/);
+  failure.click('CONCLUDI'); failure.confirmation()(); await flush();
+  assert.equal(failure.calls.inspect, 1, 'automatic verification must not erase an action failure');
+  assert.match(failure.message(), /Chiusura non confermata/);
+  failure.click('VERIFICA SOS'); await flush(); assert.equal(failure.calls.inspect, 2);
   console.log('PASS actual recovery panel handlers: mount/read never close, explicit confirmation, duplicate tap, account change, verified local release');
 })().catch(error => { console.error(error); process.exitCode = 1; });
