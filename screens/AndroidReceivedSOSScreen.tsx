@@ -99,6 +99,16 @@ export default function NativeReceivedSOSScreen() {
       <Text style={styles.name}>{state.sos.sender_display_name}</Text>
       <Text style={styles.notice}>Ha attivato una richiesta di aiuto.</Text>
       <Text style={styles.label}>Stato</Text><Text style={styles.value}>{labels[state.sos.sos_status]}</Text>
+      {position ? <View style={styles.mapActions}>
+        <Text style={styles.mapHint}>Segui la posizione su {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}. Aprendo la mappa condividi l’area visualizzata con il provider.</Text>
+        <Pressable accessibilityRole="button" style={styles.liveButton} onPress={openMap}><Text style={styles.liveText}>Apri mappa Live SOS</Text></Pressable>
+        <Pressable accessibilityRole="button" style={styles.navigatorButton} onPress={() => void openNavigator()}><Text style={styles.link}>Apri nel navigatore</Text></Pressable>
+        <Text style={styles.mapHint}>Il navigatore apre il punto selezionato e non segue automaticamente i nuovi aggiornamenti SOS.</Text>
+      </View> : null}
+    </View> : null}
+    {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
+      selection={state.selection} verifiedAt={state.refreshedAt} /> : null}
+    {visible && state.kind === 'active' && state.sos ? <View style={styles.card}>
       <Text style={styles.label}>Data e ora SOS</Text><Text style={styles.value}>{new Date(state.sos.event_time).toLocaleString()}</Text>
       <Text style={styles.label}>{state.selection.lastKnown ? 'Ultima posizione conosciuta' : 'Posizione'}</Text>
       <Text style={styles.value}>{position ? `${position.latitude}, ${position.longitude}` : 'Posizione utilizzabile non disponibile.'}</Text>
@@ -116,17 +126,11 @@ export default function NativeReceivedSOSScreen() {
       <Text style={styles.label}>Ultima verifica della schermata</Text><Text style={styles.value}>{state.refreshedAt ? new Date(state.refreshedAt).toLocaleString() : 'Non disponibile'}</Text>
       <Text style={styles.notice}>L’ora di ricezione della posizione sul server non è disponibile. La verifica della schermata non è una nuova rilevazione GPS.</Text>
       <Text style={styles.label}>Riferimento evento</Text><Text style={styles.value}>{state.sos.sos_id.slice(0, 8).toUpperCase()}</Text>
-      {position ? <><Pressable accessibilityRole="button" style={styles.primary} onPress={() => void openNavigator()}><Text style={styles.buttonText}>Apri nel navigatore</Text></Pressable>
-        <Text style={styles.notice}>Apre una posizione esterna: la mappa già aperta non segue automaticamente i nuovi aggiornamenti SOS.</Text>
-        <Text style={styles.notice}>La mappa interna usa {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}. Il provider può conoscere l’area visualizzata. Si carica solo se la apri.</Text>
-        <Pressable accessibilityRole="button" style={styles.secondary} onPress={openMap}><Text style={styles.link}>Apri mappa Live SOS</Text></Pressable></> : null}
       {state.sos.sos_status === 'open' ? <Pressable accessibilityRole="button" style={styles.primary} onPress={() => { if (currentState()) void controller.current?.accept(); }}><Text style={styles.buttonText}>Prendi in carico SOS</Text></Pressable> : null}
       {state.lifecycle?.accepted_by_me ? <Text style={styles.notice}>Hai preso in carico questo SOS.</Text> : null}
       <ReceivedEmergencyInformation key={`${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />
       {Platform.OS === 'android' && <ReceivedPersonalSafetyInformation key={`private:${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />}
     </View> : null}
-    {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
-      selection={state.selection} verifiedAt={state.refreshedAt} /> : null}
     {navigationError ? <Text style={styles.notice}>Impossibile completare la navigazione. Riprova.</Text> : null}
     <Pressable accessibilityRole="button" style={styles.secondary} onPress={goBack}><Text style={styles.link}>Indietro</Text></Pressable>
   </ScrollView></SafeAreaView>;
@@ -135,11 +139,16 @@ export default function NativeReceivedSOSScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: '#f7f9fb' }, container: { flexGrow: 1, padding: 20 },
   title: { color: '#b71c1c', fontSize: 30, fontWeight: '900', marginBottom: 20 },
-  card: { backgroundColor: '#fff', borderRadius: 8, padding: 18 },
+  card: { backgroundColor: '#fff', borderRadius: 16, padding: 18, marginBottom: 10 },
   name: { color: '#11181c', fontSize: 22, fontWeight: '900' },
   label: { color: '#52616b', fontSize: 13, fontWeight: '700', marginTop: 12 },
   value: { color: '#11181c', fontSize: 16, marginTop: 3 },
   notice: { color: '#52616b', fontSize: 15, lineHeight: 22, marginTop: 8 },
+  mapActions: { gap: 6, marginTop: 16, borderTopColor: '#CADCE5', borderTopWidth: 1, paddingTop: 12 },
+  mapHint: { color: '#445B69', fontSize: 14, lineHeight: 20 },
+  liveButton: { backgroundColor: '#0A5369', minHeight: 50, borderRadius: 14, padding: 14, justifyContent: 'center' },
+  liveText: { color: '#FFF', fontSize: 16, fontWeight: '800', textAlign: 'center' },
+  navigatorButton: { minHeight: 46, justifyContent: 'center' },
   primary: { backgroundColor: '#b71c1c', minHeight: 48, borderRadius: 6, padding: 14, marginTop: 16 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '800', textAlign: 'center' },
   secondary: { minHeight: 48, padding: 14, marginTop: 14 }, link: { color: '#0a7ea4', fontSize: 16, fontWeight: '700', textAlign: 'center' },

@@ -48,7 +48,9 @@ export function NeighborhoodNetworkScreen() {
   const actionSequenceRef = useRef(0);
   const actionRef = useRef<number | null>(null);
   const presenceRefreshRef = useRef<string | null>(null);
-  const [data, setData] = useState<ScreenData>(EMPTY_DATA);
+  const [loadedData, setData] = useState<ScreenData>(EMPTY_DATA);
+  const dataOwner = useRef(userId);
+  const data = dataOwner.current === userId ? loadedData : EMPTY_DATA;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -59,8 +61,41 @@ export function NeighborhoodNetworkScreen() {
   const [discussionCategory, setDiscussionCategory] = useState<'Sicurezza' | 'Aiuto' | 'Informazioni' | 'Altro'>('Informazioni');
   const [selectedDiscussionId, setSelectedDiscussionId] = useState<string | null>(null);
   const [discussionMessages, setDiscussionMessages] = useState<NeighborhoodMessage[]>([]);
-  const [messageDraft, setMessageDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const messageDraft = selectedDiscussionId ? drafts[selectedDiscussionId] ?? '' : '';
+  const selectedRef = useRef<string | null>(null);
+  const messageRequest = useRef(0);
   const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'invites'>('chat');
+
+  const [messagesStatus, setMessagesStatus] = useState<'loading' | 'ready' | 'error'>('ready');
+
+  const clearDiscussion = useCallback(() => {
+    selectedRef.current = null;
+    messageRequest.current += 1;
+    setSelectedDiscussionId(null);
+    setDiscussionMessages([]);
+  }, []);
+
+  const readMessages = useCallback(async (id: string) => {
+    const generation = sessionGenerationRef.current;
+    const request = ++messageRequest.current;
+    setMessagesStatus('loading');
+    const current = () => mountedRef.current && accountRef.current === userId &&
+      generation === sessionGenerationRef.current && selectedRef.current === id &&
+      request === messageRequest.current;
+    try {
+      const messages = await NeighborhoodNetworkService.listMessages(id);
+      if (current()) {
+        setDiscussionMessages(messages);
+        setMessagesStatus('ready');
+      }
+    } catch {
+      if (current()) {
+        setDiscussionMessages([]);
+        setMessagesStatus('error');
+      }
+    }
+  }, [userId]);
 
   const load = useCallback(async (showSpinner = true) => {
     const requestedUserId = userId;
@@ -79,7 +114,13 @@ export function NeighborhoodNetworkScreen() {
         && accountRef.current === requestedUserId
         && sessionGenerationRef.current === requestedGeneration
         && requestRef.current === requestId
-      ) setData(next);
+      ) {
+        dataOwner.current = requestedUserId;
+        setData(next);
+        const id = selectedRef.current;
+        if (id && next.discussions.some(item => item.discussion_id === id)) void readMessages(id);
+        else if (id) clearDiscussion();
+      }
     } catch (error) {
       if (
         mountedRef.current
@@ -97,7 +138,7 @@ export function NeighborhoodNetworkScreen() {
         && requestRef.current === requestId
       ) setLoading(false);
     }
-  }, [userId]);
+  }, [clearDiscussion, readMessages, userId]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -110,9 +151,8 @@ export function NeighborhoodNetworkScreen() {
     setInviteCode('');
     setMyInviteToken(null);
     setDiscussionTitle('');
-    setSelectedDiscussionId(null);
-    setDiscussionMessages([]);
-    setMessageDraft('');
+    clearDiscussion();
+    setDrafts({});
     setActiveTab('chat');
     presenceRefreshRef.current = null;
     return () => {
@@ -121,7 +161,7 @@ export function NeighborhoodNetworkScreen() {
       sessionGenerationRef.current += 1;
       actionRef.current = null;
     };
-  }, [load]);
+  }, [clearDiscussion, load]);
 
   useFocusEffect(useCallback(() => {
     presenceRefreshRef.current = null;
@@ -234,14 +274,16 @@ export function NeighborhoodNetworkScreen() {
     );
   };
 
-  const openDiscussion = async (discussion: Discussion) => {
-    setSelectedDiscussionId(discussion.discussion_id);
-    try {
-      const messages = await NeighborhoodNetworkService.listMessages(discussion.discussion_id);
-      if (mountedRef.current && accountRef.current === userId) setDiscussionMessages(messages);
-    } catch (error) {
-      if (mountedRef.current) setMessage(error instanceof Error ? error.message : 'Impossibile caricare i messaggi.');
+  const openDiscussion = (discussion: Discussion) => {
+    const id = discussion.discussion_id;
+    if (selectedRef.current === id) {
+      clearDiscussion();
+      return;
     }
+    selectedRef.current = id;
+    setDiscussionMessages([]);
+    setSelectedDiscussionId(id);
+    void readMessages(id);
   };
 
   const createDiscussion = () => {
@@ -260,19 +302,15 @@ export function NeighborhoodNetworkScreen() {
     await runAction(
       () => NeighborhoodNetworkService.createMessage(discussionId, text),
       'Messaggio inviato.',
-      () => setMessageDraft(''),
+      () => setDrafts(previous => ({ ...previous, [discussionId]: '' })),
     );
-    try {
-      const messages = await NeighborhoodNetworkService.listMessages(discussionId);
-      if (mountedRef.current && accountRef.current === userId) setDiscussionMessages(messages);
-    } catch { /* the success feedback remains visible; a later refresh can reload messages */ }
   };
 
   const closeSelectedDiscussion = (discussion: Discussion) => {
     void runAction(
       () => NeighborhoodNetworkService.closeDiscussion(discussion.discussion_id),
       'Discussione chiusa.',
-      () => setSelectedDiscussionId(null),
+      () => { if (selectedRef.current === discussion.discussion_id) clearDiscussion(); },
     );
   };
 
@@ -298,14 +336,6 @@ export function NeighborhoodNetworkScreen() {
     );
   };
 
-  const openMenu = () => Alert.alert('Rete di quartiere', undefined, [
-    { text: 'Chat', onPress: () => setActiveTab('chat') },
-    { text: 'Membri', onPress: () => setActiveTab('members') },
-    { text: 'Inviti', onPress: () => setActiveTab('invites') },
-    { text: 'Aggiorna', onPress: () => void load() },
-    { text: 'Annulla', style: 'cancel' },
-  ]);
-
   const received = data.invitations.filter((item) => item.direction === 'received');
   const sent = data.invitations.filter((item) => item.direction === 'sent');
   const isAdmin = data.network?.my_role === 'admin';
@@ -323,13 +353,13 @@ export function NeighborhoodNetworkScreen() {
         </Pressable>
         <Text style={styles.headerTitle}>Rete di quartiere</Text>
         <Pressable
-          accessibilityLabel="Apri menu Rete di quartiere"
+          accessibilityLabel="Aggiorna Rete di quartiere"
           accessibilityRole="button"
           disabled={busy || loading}
           hitSlop={12}
-          onPress={openMenu}
-          style={styles.iconButton}>
-          <Ionicons color="#79E4F5" name="ellipsis-vertical" size={24} />
+          onPress={() => void load()}
+          style={styles.refreshButton}>
+          <Ionicons color="#79E4F5" name="refresh" size={18} /><Text style={styles.refreshLabel}>Aggiorna</Text>
         </Pressable>
       </View>
 
@@ -342,12 +372,12 @@ export function NeighborhoodNetworkScreen() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor="#45B7FF" />}>
-          <View style={styles.hero}>
+          {!data.network && <View style={styles.hero}>
             <View style={styles.heroTop}><View style={styles.badge}><Ionicons color="#79E4F5" name="people-outline" size={16} /><Text style={styles.badgeText}>RETE DI QUARTIERE</Text></View><Ionicons accessible={false} color="#79E4F5" name="home-outline" size={28} /></View>
-            <Text style={styles.title}>{data.network?.network_name ?? 'La comunità, più vicina.'}</Text>
-            <Text style={styles.subtitle}>Uno spazio per confrontarti con le persone della tua rete e condividere ciò che conta, ogni giorno.</Text>
+            <Text style={styles.title}>La tua rete di quartiere</Text>
+            <Text style={styles.subtitle}>Crea una rete con i vicini oppure apri un invito ricevuto.</Text>
             <View style={styles.privacyNote}><Ionicons color="#79E4F5" name="lock-closed-outline" size={18} /><Text style={styles.privacyText}>I nickname sono visibili ai membri. La posizione precisa non viene mostrata.</Text></View>
-          </View>
+          </View>}
 
           {message ? (
             <View accessibilityLiveRegion="polite" style={styles.messageCard}>
@@ -462,7 +492,7 @@ export function NeighborhoodNetworkScreen() {
           {data.network ? (
             <>
               <View style={styles.networkCard}>
-                <Text style={styles.eyebrow}>LA TUA RETE</Text>
+                <Ionicons accessible={false} color="#79E4F5" name="home-outline" size={26} />
                 <Text style={styles.networkName}>{data.network.network_name}</Text>
                 <Text style={styles.itemMeta}>
                   {isAdmin ? 'Amministratore' : 'Membro'} · {data.network.member_count} membri
@@ -472,6 +502,7 @@ export function NeighborhoodNetworkScreen() {
                   <Text style={styles.itemMeta}>Membri caricati della tua rete</Text>
                 </View> : <Text style={styles.itemMeta}>Nessun membro caricato. Apri Membri o aggiorna la rete.</Text>}
                 {isAdmin ? <PrimaryButton disabled={busy} label="INVITA UN VICINO" onPress={() => setActiveTab('invites')} /> : null}
+                <Text style={styles.privacyText}>I membri vedono il tuo nickname. La posizione precisa non viene mostrata.</Text>
               </View>
 
               <View accessibilityLabel="Sezioni Rete di quartiere" style={styles.tabs}>
@@ -579,12 +610,12 @@ export function NeighborhoodNetworkScreen() {
                   ))}
                 </View>
                 <PrimaryButton disabled={busy || discussionTitle.trim().length < 3} label="NUOVO ARGOMENTO" onPress={createDiscussion} />
-                {!loading && data.discussions.length === 0 ? <View style={styles.emptyState}><Ionicons accessible={false} color="#79E4F5" name="chatbubbles-outline" size={30} /><Text style={styles.itemTitle}>Ancora nessuna discussione caricata</Text><Text style={styles.body}>Apri un argomento per iniziare il confronto con la tua rete. Puoi anche aggiornare dal menu.</Text></View> : null}
+                {!loading && data.discussions.length === 0 ? <View style={styles.emptyState}><Ionicons accessible={false} color="#79E4F5" name="chatbubbles-outline" size={30} /><Text style={styles.itemTitle}>Ancora nessuna discussione caricata</Text><Text style={styles.body}>Apri un argomento per iniziare il confronto con la tua rete. Puoi aggiornare la lista con Aggiorna.</Text></View> : null}
                 {data.discussions.map((discussion) => {
                   const selected = discussion.discussion_id === selectedDiscussionId;
                   return (
-                    <View key={discussion.discussion_id} style={styles.discussionItem}>
-                      <Pressable accessibilityRole="button" onPress={() => void openDiscussion(discussion)} style={styles.discussionHeader}>
+                    <View key={discussion.discussion_id} style={[styles.discussionItem, selected && styles.discussionSelected]}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={discussion.title} accessibilityState={{ expanded: selected }} onPress={() => openDiscussion(discussion)} style={styles.discussionHeader}>
                         <View style={styles.listText}>
                           <Text style={styles.itemTitle}>{discussion.title}{discussion.is_general ? ' · Generale' : ''}</Text>
                           <Text style={styles.itemMeta}>{discussion.category} · {discussion.message_count} messaggi · {new Date(discussion.updated_at).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</Text>
@@ -594,13 +625,19 @@ export function NeighborhoodNetworkScreen() {
                       </Pressable>
                       {selected ? (
                         <View style={styles.chatBox}>
+                          {messagesStatus === 'loading' && <Text accessibilityLiveRegion="polite" style={styles.itemMeta}>Caricamento messaggi…</Text>}
+                          {messagesStatus === 'error' && <View>
+                            <Text style={styles.body}>Impossibile caricare i messaggi di questa discussione.</Text>
+                            <SmallButton label="RIPROVA" disabled={busy} onPress={() => void readMessages(discussion.discussion_id)} />
+                          </View>}
+                          {messagesStatus === 'ready' && !discussionMessages.length && <Text style={styles.itemMeta}>Nessun messaggio in questa discussione.</Text>}
                           {discussionMessages.map((item) => {
                             const ownMessage = item.author_nickname === data.members.find((member) => member.is_me)?.nickname;
                             return <View key={item.message_id} style={[styles.chatMessage, ownMessage ? styles.chatMessageOwn : styles.chatMessageOther]}><Text style={styles.chatAuthor}>{item.author_nickname}</Text><Text style={ownMessage ? styles.chatBodyOwn : styles.chatBodyOther}>{item.body}</Text><Text style={styles.chatTime}>{new Date(item.created_at).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</Text></View>;
                           })}
                           {discussion.status === 'open' ? (
                             <>
-                              <TextInput accessibilityLabel="Nuovo messaggio" editable={!busy} maxLength={2000} multiline onChangeText={setMessageDraft} placeholder="Messaggio" placeholderTextColor="#71809D" style={styles.input} value={messageDraft} />
+                              <TextInput accessibilityLabel="Nuovo messaggio" editable={!busy} maxLength={2000} multiline onChangeText={text => setDrafts(previous => ({ ...previous, [discussion.discussion_id]: text }))} placeholder="Messaggio" placeholderTextColor="#71809D" style={styles.input} value={messageDraft} />
                               <PrimaryButton disabled={busy || !messageDraft.trim()} label="INVIA MESSAGGIO" onPress={() => void sendDiscussionMessage()} />
                             </>
                           ) : <Text style={styles.hint}>Discussione chiusa.</Text>}
@@ -652,6 +689,8 @@ const styles = StyleSheet.create({
   header: { minHeight: 68, paddingHorizontal: 12, gap: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#09243D', borderBottomColor: '#28516B', borderBottomWidth: StyleSheet.hairlineWidth },
   headerTitle: { color: '#F4FAFF', flex: 1, fontSize: 19, fontWeight: '800' },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  refreshButton: { minHeight: 48, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  refreshLabel: { color: '#A7F2FC', fontWeight: '700' },
   content: { padding: 16, paddingBottom: 64, gap: 18 },
   hero: { gap: 14, padding: 22, borderRadius: 26, borderWidth: 1, borderColor: '#28748B', backgroundColor: '#0A2A45' },
   heroTop: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
@@ -689,6 +728,7 @@ const styles = StyleSheet.create({
   categoryText: { color: '#D5E7F3', fontSize: 12, fontWeight: '700' },
   categoryTextActive: { color: '#062337' },
   discussionItem: { backgroundColor: '#0D2D45', borderColor: '#28516B', borderWidth: 1, borderRadius: 16, padding: 12, gap: 8 },
+  discussionSelected: { borderColor: '#79E4F5', backgroundColor: '#10354C' },
   discussionHeader: { minHeight: 54, flexDirection: 'row', alignItems: 'center', gap: 8 },
   chatBox: { gap: 9, paddingTop: 4 },
   chatMessage: { maxWidth: '86%', borderRadius: 14, padding: 10, gap: 3 },

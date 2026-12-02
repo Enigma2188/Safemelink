@@ -9,7 +9,7 @@ const user = 'synthetic-owner';
 const member = { membership_id: 'synthetic-member', nickname: 'Luce Serena', member_role: 'member', is_me: true };
 const network = { network_id: 'synthetic-network', network_name: 'Rete sintetica di verifica', member_count: 7, my_role: 'member' };
 const data = { network, members: [member], invitations: [], discoveryOptIn: false, discussions: [] };
-function harness(file, overrides) {
+function harness(file, overrides, neighborhoodService) {
   const states = [], refs = []; let stateIndex = 0, refIndex = 0, tree;
   const jsx = (type, props) => ({ type, props });
   const react = {
@@ -34,7 +34,7 @@ function harness(file, overrides) {
     '@/services/LocationService': { LocationPermissionError: class extends Error {}, LocationTimeoutError: class extends Error {}, LocationUnavailableError: class extends Error {} },
     '@/services/NetworkModels': { NETWORK_CATEGORIES: [], NETWORK_FEED_RADIUS_METERS: 2500, NETWORK_FEED_RADIUS_OPTIONS: [1000,2500,5000,10000], getNetworkCategoryLabel: value => value },
     '@/services/NetworkPilotConfig': { NETWORK_PILOT: { maxLoadedReports: 100 } },
-    '@/services/NetworkService': { NetworkService: refuse }, '@/services/NeighborhoodNetworkService': { NeighborhoodNetworkService: refuse },
+    '@/services/NetworkService': { NetworkService: refuse }, '@/services/NeighborhoodNetworkService': { NeighborhoodNetworkService: neighborhoodService ?? refuse },
   };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
@@ -79,3 +79,40 @@ const v2 = fs.readFileSync('screens/NetworkV2Screen.native.tsx','utf8');
 assert.ok(v2.includes("brandAccent: { color: '#79E4F5' }")); assert.ok(v2.includes('NETWORK_CATEGORY_REGISTRY_V2[id].color'));
 assert.doesNotMatch(v2,/NetworkPrototypeDemo|NETWORK_DEMO|SAFEMELINK_VOSK_LAB|EXPO_PUBLIC_NETWORK_V2_ENABLED\s*=/);
 console.log('PASS actual NETWORK/Neighborhood presentation with synthetic loaded data, real-count binding, loaded initials, tabs, empty state and retained publishing/admin restrictions; V2 theme only. No device rendering or remote request.');
+
+async function verifyThreadSwitch() {
+  const waiting = new Map();
+  const discussions = ['A', 'B'].map(title => ({ discussion_id: title, title, status: 'open',
+    updated_at: '2026-12-01', message_count: 1, category: 'Aiuto' }));
+  const snapshot = { ...data, discussions };
+  const chat = harness('screens/NeighborhoodNetworkScreen.tsx', { 0: snapshot, 1: false }, {
+    listMessages: id => new Promise((resolve, reject) => waiting.set(id, { resolve, reject })),
+    load: async () => snapshot,
+  });
+  const switchTo = id => {
+    chat.find(n => n.type === 'Pressable' && n.props.accessibilityLabel === id).props.onPress();
+    chat.render();
+  };
+  const input = () => chat.find(n => n.props?.accessibilityLabel === 'Nuovo messaggio');
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); chat.render(); };
+  const reply = (id, body) => waiting.get(id).resolve([{ message_id: id, body, author_nickname: 'Vicino', created_at: '2026-12-01' }]);
+  switchTo('A'); input().props.onChangeText('Bozza A'); chat.render();
+  switchTo('B'); assert.equal(input().props.value, '');
+  reply('B', 'Risposta B'); await flush();
+  reply('A', 'Risposta tardiva A'); await flush();
+  assert.ok(chat.text().includes('Risposta B')); assert.ok(!chat.text().includes('Risposta tardiva A'));
+  switchTo('A'); assert.equal(input().props.value, 'Bozza A'); assert.ok(!chat.text().includes('Risposta B'));
+  switchTo('B'); waiting.get('A').reject(Error('Errore tardivo A')); await flush();
+  assert.ok(!chat.text().includes('Impossibile caricare i messaggi'));
+  reply('B', 'Risposta B'); await flush();
+  chat.find(n => n.props?.accessibilityLabel === 'Aggiorna Rete di quartiere').props.onPress();
+  await flush(); reply('B', 'Nuovo messaggio B'); await flush();
+  assert.ok(chat.text().includes('Nuovo messaggio B'));
+  switchTo('A'); waiting.get('A').reject(Error('synthetic')); await flush();
+  assert.ok(chat.text().includes('Impossibile caricare i messaggi'));
+  chat.button('RIPROVA').props.onPress(); reply('A', 'Recuperato A'); await flush();
+  assert.ok(chat.text().includes('Recuperato A')); assert.equal(input().props.value, 'Bozza A');
+  switchTo('A'); assert.equal(input(), null);
+  console.log('PASS thread isolation, drafts, delayed error, refresh and collapse on the actual neighborhood screen');
+}
+verifyThreadSwitch().catch(error => { console.error(error); process.exitCode = 1; });

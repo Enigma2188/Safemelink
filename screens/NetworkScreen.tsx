@@ -37,6 +37,14 @@ import {
 import { NetworkService } from '@/services/NetworkService';
 import { NETWORK_PILOT } from '@/services/NetworkPilotConfig';
 
+const reportIcons = {
+  SUSPICIOUS_ACTIVITY: 'eye-outline',
+  DISTURBANCE_OR_DANGER: 'alert-circle-outline',
+  UNSAFE_AREA: 'location-outline',
+  URBAN_HAZARD: 'construct-outline',
+  OTHER_SAFETY: 'shield-outline',
+} as const satisfies Record<NetworkReportCategory, keyof typeof Ionicons.glyphMap>;
+
 const friendlyError = (fallback: string) => (error: unknown) => {
   if (error instanceof LocationPermissionError) {
     return 'Autorizza SafeMeLink ad accedere alla posizione, poi riprova.';
@@ -295,16 +303,11 @@ export function NetworkScreen() {
           keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor="#45B7FF" />}>
-          <View style={styles.hero}>
-            <View style={styles.heroTop}>
-              <View style={styles.badge}><Ionicons color="#79E4F5" name="people-outline" size={16} /><Text style={styles.badgeText}>NETWORK</Text></View>
-              <View style={styles.heroIcon}><Ionicons color="#79E4F5" name="shield-checkmark-outline" size={28} /></View>
-            </View>
-            <Text style={styles.title}>Il tuo territorio.{'\n'}La tua comunità.</Text>
-            <Text style={styles.body}>Condividi fatti utili, scopri le segnalazioni vicine e segui gli aggiornamenti di chi vive il territorio.</Text>
-            <View style={styles.privacyNote}><Ionicons color="#79E4F5" name="lock-closed-outline" size={18} /><Text style={[styles.hint, styles.privacyCopy]}>L’autore compare con il nickname: nome e telefono non sono pubblici. La posizione mostrata è sempre approssimativa.</Text></View>
-            <Text style={styles.hint}>SafeMeLink è indipendente, non l’app ufficiale del Comune. NETWORK e Rete di quartiere restano distinti.</Text>
-          </View>
+          {(!onboarding?.eligible || dataOwner !== userId) && <View style={styles.hero}>
+            <Ionicons accessible={false} color="#79E4F5" name="people-outline" size={28} />
+            <Text style={styles.title}>Le segnalazioni vicino a te</Text>
+            <Text style={styles.body}>Leggi gli aggiornamenti della comunità o segnala un fatto che hai osservato.</Text>
+          </View>}
 
           {message ? (
             <View accessibilityLiveRegion="polite" style={styles.message}>
@@ -350,8 +353,8 @@ export function NetworkScreen() {
 
           {dataOwner === userId && onboarding?.eligible && onboarding.restrictionStatus !== 'FULL_NETWORK_BLOCKED' ? (
             <>
-              <View style={styles.actionRow}>
-                <View style={styles.sectionCopy}><Text style={styles.sectionEyebrow}>LA COMUNITÀ INTORNO A TE</Text><Text style={styles.sectionTitle}>Vicino a te</Text></View>
+              <View style={[styles.hero, styles.actionRow]}>
+                <View style={styles.sectionCopy}><Text style={styles.sectionTitle}>Vicino a te</Text></View>
                 <PrimaryButton
                   disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'PUBLISH_BLOCKED'}
                   label={composerOpen ? 'CHIUDI' : 'NUOVA SEGNALAZIONE'}
@@ -365,11 +368,12 @@ export function NetworkScreen() {
 
               <View style={styles.card}>
                 <View style={styles.radiusHeading}><Ionicons color="#79E4F5" name="locate-outline" size={20} /><Text style={styles.cardTitle}>Scegli il raggio</Text></View>
-                <Text style={styles.hint}>Distanza dalla tua posizione · {formatRadius(feedRadius)}</Text>
+                <Text style={styles.hint}>Le segnalazioni mostrano il nickname e la zona approssimativa.</Text>
                 <View style={styles.chips}>{NETWORK_FEED_RADIUS_OPTIONS.map((radius) => (
                   <Pressable
                     accessibilityRole="button"
                     disabled={busy}
+                    accessibilityState={{ selected: feedRadius === radius, disabled: busy }}
                     key={radius}
                     onPress={() => changeFeedRadius(radius)}
                     style={[styles.chip, feedRadius === radius && styles.chipSelected]}>
@@ -418,7 +422,7 @@ export function NetworkScreen() {
                 <View key={report.id} style={styles.card}>
                   <View style={styles.reportHeader}>
                     <View style={styles.categoryCopy}>
-                      <Ionicons color="#8ADFFF" name="shield-outline" size={18} />
+                      <View style={styles.categoryIcon}><Ionicons accessible={false} color="#A7F2FC" name={reportIcons[report.category] ?? 'shield-outline'} size={19} /></View>
                       <Text style={styles.category}>{getNetworkCategoryLabel(report.category)}</Text>
                     </View>
                     <Text style={[styles.status, report.status !== 'ACTIVE' && styles.statusResolved]}>{report.status === 'ACTIVE' ? 'ATTIVA' : 'CONCLUSA'}</Text>
@@ -445,7 +449,7 @@ export function NetworkScreen() {
               )} />
               {nextCursor && reports.length < NETWORK_PILOT.maxLoadedReports ? <PrimaryButton disabled={busy || loading} label={busy ? 'CARICAMENTO…' : 'CARICA ALTRE SEGNALAZIONI'} onPress={() => void loadMore()} /> : null}
               {reports.length >= NETWORK_PILOT.maxLoadedReports ? <Text style={styles.hint}>Limite locale di {NETWORK_PILOT.maxLoadedReports} segnalazioni caricate. I conteggi non rappresentano il totale del Comune.</Text> : null}
-              <View style={styles.card}><Text style={styles.cardTitle}>Il pilot si costruisce insieme</Text><Text style={styles.body}>Raccogliamo problemi d’uso e suggerimenti, non valutazioni sulle persone. Un canale di feedback dedicato va ancora concordato: l’app non invia analytics del pilot.</Text></View>
+
             </>
           ) : null}
         </ScrollView>
@@ -473,11 +477,7 @@ const styles = StyleSheet.create({
   header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, backgroundColor: '#09264E', borderBottomWidth: 1, borderBottomColor: '#346A99' },
   iconButton: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' }, headerCopy: { flex: 1, paddingHorizontal: 8 }, headerTitle: { color: '#F5FAFF', fontSize: 19, fontWeight: '800', letterSpacing: 0.3 }, headerSubtitle: { color: '#BDD2EE', fontSize: 12, marginTop: 4 },
   content: { padding: 16, paddingBottom: 96, gap: 18 }, hero: { gap: 14, padding: 22, backgroundColor: '#0A2A45', borderRadius: 26, borderWidth: 1, borderColor: '#28748B' }, title: { color: '#F5FAFF', fontSize: 29, lineHeight: 36, fontWeight: '800', letterSpacing: -0.5 },
-  heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 20, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#123E53', borderWidth: 1, borderColor: '#28748B' },
-  badgeText: { color: '#9AEEFA', fontSize: 12, fontWeight: '800', letterSpacing: 1.4 }, heroIcon: { padding: 12, borderRadius: 18, backgroundColor: '#10394F' },
-  privacyNote: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#28516B' }, privacyCopy: { flex: 1 },
-  sectionCopy: { flexShrink: 1, gap: 5 }, sectionEyebrow: { color: '#79E4F5', fontSize: 10, fontWeight: '800', letterSpacing: 1.3 }, radiusHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  sectionCopy: { flexShrink: 1, gap: 5 }, radiusHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   body: { color: '#DBE9FA', fontSize: 15, lineHeight: 23 }, card: { backgroundColor: '#0B243D', borderWidth: 1, borderColor: '#28516B', borderRadius: 22, padding: 18, gap: 12 }, emptyCard: { padding: 18, gap: 9 },
   cardTitle: { color: '#F5FAFF', fontSize: 18, fontWeight: '700' }, message: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 14, backgroundColor: '#DDEFFF' }, messageText: { flex: 1, color: '#122E50', lineHeight: 21 },
   requirement: { flexDirection: 'row', alignItems: 'center', gap: 9 }, requirementText: { color: '#F5FAFF', fontSize: 15 }, hint: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 },
@@ -486,6 +486,6 @@ const styles = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, chip: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: '#5CABDB', borderRadius: 22, paddingHorizontal: 13, paddingVertical: 11 }, chipSelected: { backgroundColor: '#8ADFFF', borderColor: '#B7F0FF' }, chipText: { color: '#F5FAFF', fontSize: 13 }, chipTextSelected: { color: '#08213E', fontWeight: '700' },
   input: { minHeight: 112, borderWidth: 1, borderColor: '#69D5FF', borderRadius: 15, padding: 12, color: '#F5FAFF', backgroundColor: '#102E56', textAlignVertical: 'top', fontSize: 16 }, counter: { color: '#BDD2EE', textAlign: 'right', fontSize: 12 },
   shortInput: { minHeight: 50, borderWidth: 1, borderColor: '#69D5FF', borderRadius: 15, paddingHorizontal: 12, color: '#F5FAFF', backgroundColor: '#102E56', fontSize: 16 },
-  reportHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }, categoryCopy: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }, category: { flexShrink: 1, color: '#8ADFFF', fontWeight: '700', fontSize: 15 }, status: { color: '#6FF0AD', fontSize: 12, fontWeight: '800' }, statusResolved: { color: '#BDD2EE' }, description: { color: '#F5FAFF', fontSize: 17, lineHeight: 25 }, meta: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 }, reportActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3 },
+  reportHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }, categoryCopy: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }, category: { flexShrink: 1, color: '#8ADFFF', fontWeight: '700', fontSize: 15 }, categoryIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#16475A', alignItems: 'center', justifyContent: 'center' }, status: { borderRadius: 10, backgroundColor: '#163B3B', paddingVertical: 5, paddingHorizontal: 8, color: '#A8F5C9', fontSize: 12, fontWeight: '800' }, statusResolved: { color: '#D5E1EA', backgroundColor: '#253D50' }, description: { color: '#F5FAFF', fontSize: 17, lineHeight: 25 }, meta: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 }, reportActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3 },
   secondaryButton: { minHeight: 46, justifyContent: 'center', borderWidth: 1, borderColor: '#5CABDB', borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11 }, secondarySelected: { backgroundColor: '#23517C', borderColor: '#8ADFFF' }, secondaryText: { color: '#E1F6FF', fontSize: 12, fontWeight: '700' },
 });

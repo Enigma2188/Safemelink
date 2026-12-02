@@ -78,6 +78,8 @@ const cases = [
     render(); await flush(); const tree = render(); assert.ok(nodes(tree).some(node => node.type === 'Profile'));
     assert.ok(!nodes(tree).some(node => node.type === 'Map'), 'no map before explicit action');
     const openMap = nodes(tree).find(node => node.type === 'Pressable' && node.props.children?.props.children === 'Apri mappa Live SOS').props.onPress;
+    const actions = nodes(tree).filter(node => node.type === 'Pressable').map(node => node.props.children?.props.children);
+    assert.ok(actions.indexOf('Apri mappa Live SOS') < actions.indexOf('Apri nel navigatore'));
     openMap(); const opened = nodes(render()).find(node => node.type === 'Map');
     assert.ok(opened.props.authorized); assert.equal(opened.props.selection.position.latitude, 1);
     await f.advance(4_999); assert.equal(f.reads, 1);

@@ -99,6 +99,7 @@ function RootNavigator() {
                 name="neighborhood-network"
                 options={{ headerShown: false }}
               />
+              <Stack.Screen name="sos/[id]" options={{ title: 'Dettaglio SOS' }} />
               <Stack.Screen name="network" options={{ headerShown: false }} />
               <Stack.Screen name="settings" options={{ headerShown: false }} />
               <Stack.Screen name="security-setup" options={{ headerShown: false }} />

@@ -44,6 +44,12 @@ function component(file, name, props, dependencies) {
 }
 const explorer = component('components/NetworkExplorer.tsx', 'NetworkExplorer', { reports: filtered, radiusLabel: '5 km', radiusMeters: 5000, loading: false, renderReport: r => ({ type: 'Report', props: { id: r.id } }) });
 let tree = explorer.render(); assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 4);
+assert.equal(nodes(tree).find(n => n.props?.label === 'Segnalazioni').props.selected, true);
+assert.equal(nodes(tree).find(n => n.props?.label === 'Concluse'), undefined);
+nodes(tree).find(n => n.props?.label === 'Territorio').props.onPress(); tree = explorer.render();
+assert.equal(nodes(tree).find(n => n.props?.label === 'Territorio').props.selected, true);
+nodes(tree).find(n => n.props?.label === 'Segnalazioni').props.onPress(); tree = explorer.render();
+nodes(tree).find(n => n.props?.accessibilityState?.expanded === false).props.onPress(); tree = explorer.render();
 nodes(tree).find(n => n.props?.label === 'Concluse').props.onPress(); tree = explorer.render();
 assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 1);
 nodes(tree).find(n => n.type === 'Input').props.onChangeText('inesistente'); tree = explorer.render(); assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 0);
