@@ -5,7 +5,7 @@ import { BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text
 import { useAuth } from '@/backend/auth/AuthProvider';
 import { ReceivedSOSRepository } from '@/backend/repositories/ReceivedSOSRepository';
 import { ReceivedEmergencyInformation } from '@/components/ReceivedEmergencyInformation';
-import AndroidReceivedSOSScreen from '@/screens/AndroidReceivedSOSScreen';
+import NativeReceivedSOSScreen from '@/screens/AndroidReceivedSOSScreen';
 import {
   isActiveSOSStatus,
   SOSLifecycleService,
@@ -34,7 +34,7 @@ const formatLocationFreshness = (updatedAt: string | null) => {
 };
 
 export default function ReceivedSOSScreen() {
-  return Platform.OS === 'android' ? <AndroidReceivedSOSScreen /> : <LegacyReceivedSOSScreen />;
+  return (Platform.OS === 'android' || Platform.OS === 'ios') ? <NativeReceivedSOSScreen /> : <LegacyReceivedSOSScreen />;
 }
 
 function LegacyReceivedSOSScreen() {

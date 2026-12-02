@@ -14,7 +14,7 @@ assert.match(service, /SOS_LIVE_INITIAL_FIX_TIMEOUT_MS/);
 assert.match(service, /SOS_LIVE_MOVING_INTERVAL_MS/);
 assert.match(service, /SOS_LIVE_STILL_INTERVAL_MS/);
 assert.match(service, /SOS_LIVE_MOVING_SPEED_MPS/);
-assert.match(service, /movementState/);
+assert.match(service, /uploadInterval/);
 assert.match(service, /Location\.startLocationUpdatesAsync\(SOS_LIVE_LOCATION_TASK/);
 assert.match(service, /Location\.watchPositionAsync/);
 assert.match(service, /Location\.stopLocationUpdatesAsync\(SOS_LIVE_LOCATION_TASK/);

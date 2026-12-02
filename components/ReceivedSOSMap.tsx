@@ -15,7 +15,7 @@ class MapBoundary extends Component<{ children: ReactNode; onFailure: () => void
   render() { return this.state.failed ? <Text style={styles.notice}>{unavailable}</Text> : this.props.children; }
 }
 
-// Mounted only after an explicit action in an authorized Android SOS detail.
+// Mounted only after an explicit action in an authorized native SOS detail.
 // No GPS acquisition, transport, polling, persistent cache or provider metadata.
 export function ReceivedSOSMap({ authorized, selection, verifiedAt }: Props) {
   const [sdk, setSDK] = useState<SDK | null>(null);
@@ -30,7 +30,8 @@ export function ReceivedSOSMap({ authorized, selection, verifiedAt }: Props) {
   useEffect(() => {
     alive.current = true;
     try {
-      if (Platform.OS !== 'android' || Constants.expoConfig?.extra?.androidMapsConfigured !== true ||
+      if ((Platform.OS !== 'ios' && Platform.OS !== 'android') ||
+        (Platform.OS === 'android' && Constants.expoConfig?.extra?.androidMapsConfigured !== true) ||
         !UIManager.getViewManagerConfig('AIRMap')) {
         setFailed(true);
       } else {
@@ -72,6 +73,7 @@ export function ReceivedSOSMap({ authorized, selection, verifiedAt }: Props) {
   const manualMove = () => { if (alive.current && current.current.authorized) setFollowing(false); };
   const NativeMap = sdk?.default;
   const Marker = sdk?.Marker;
+  const Circle = sdk?.Circle;
   const point = authorized ? selection.position : null;
   return <View style={styles.card}>
     <Text accessibilityRole="header" style={styles.title}>Mappa Live SOS</Text>
@@ -80,11 +82,14 @@ export function ReceivedSOSMap({ authorized, selection, verifiedAt }: Props) {
         <View style={StyleSheet.absoluteFill} pointerEvents={authorized && ready ? 'auto' : 'none'}
           importantForAccessibility={authorized && ready ? 'auto' : 'no-hide-descendants'}
           accessibilityElementsHidden={!authorized || !ready}>
-          {NativeMap && Marker ? <NativeMap ref={map} style={StyleSheet.absoluteFill} provider={sdk.PROVIDER_GOOGLE}
+          {NativeMap && Marker ? <NativeMap ref={map} style={StyleSheet.absoluteFill} provider={Platform.OS === 'android' ? sdk.PROVIDER_GOOGLE : undefined}
             initialRegion={point ? { latitude: point.latitude, longitude: point.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 } : undefined}
             showsUserLocation={false} showsMyLocationButton={false} followsUserLocation={false} toolbarEnabled={false}
             onMapReady={() => { if (alive.current) setReady(true); }} onPanDrag={manualMove}
-            onRegionChangeComplete={(_region, details) => { if (details.isGesture) manualMove(); }}>
+            onRegionChangeComplete={(_region, details) => { if (details?.isGesture) manualMove(); }}>
+            {point && Circle && point.accuracy !== null && Number.isFinite(point.accuracy) && point.accuracy > 0 &&
+              <Circle center={{ latitude: point.latitude, longitude: point.longitude }} radius={point.accuracy}
+                fillColor="rgba(13, 118, 148, 0.14)" strokeColor="#14728d" strokeWidth={1} />}
             {point ? <Marker coordinate={{ latitude: point.latitude, longitude: point.longitude }} title="Posizione SOS" /> : null}
           </NativeMap> : null}
         </View>
@@ -96,7 +101,7 @@ export function ReceivedSOSMap({ authorized, selection, verifiedAt }: Props) {
     {authorized && point ? <>
       <Text style={styles.notice}>{selection.lastKnown ? 'Ultima posizione conosciuta. ' : ''}{describePositionAge(point.observedAt, verifiedAt ?? Date.now())}</Text>
       <Text style={styles.notice}>Ora GPS: {point.observedAt ? new Date(point.observedAt).toLocaleString() : 'non disponibile'}
-        {'\n'}Accuratezza: {point.accuracy === null ? 'non disponibile' : `circa ±${Math.round(point.accuracy)} m`}</Text>
+        {'\n'}Accuratezza stimata: {point.accuracy === null ? 'non disponibile' : `circa ±${Math.round(point.accuracy)} m`}</Text>
       {!failed ? <><Text style={styles.notice}>{following ? 'Segue la posizione SOS.' : 'Esplorazione manuale: il marker continua ad aggiornarsi.'}</Text>
         <Pressable accessibilityRole="button" accessibilityState={{ disabled: !ready }} disabled={!ready}
           style={styles.button} onPress={recenter}><Text style={styles.buttonText}>RICENTRA</Text></Pressable></> : null}

@@ -28,6 +28,7 @@ import {
   SOSLifecycleDiagnosticError,
   SOSLifecycleService,
 } from '@/services/SOSLifecycleService';
+import { SOSLiveTrackingStatus } from '@/components/SOSLiveTrackingStatus';
 import { SOSLiveLocationService } from '@/services/SOSLiveLocationService';
 import {
   SOSNetworkLocationServicesDisabledError,
@@ -2727,8 +2728,11 @@ export default function HomeScreen() {
           </Text>
           <Text style={styles.emergencyText}>Messaggio preparato e evento salvato.</Text>
           <Text style={styles.coordinates}>
-            {activeEvent.location ? `${activeEvent.location.latitude}, ${activeEvent.location.longitude}` : 'Posizione non disponibile.'}
+            {activeEvent.location ? `Posizione iniziale: ${activeEvent.location.latitude}, ${activeEvent.location.longitude}` : 'Posizione non disponibile.'}
           </Text>
+          {userId && activeEvent.remoteSosId && (
+            <SOSLiveTrackingStatus userId={userId} sosId={activeEvent.remoteSosId} />
+          )}
           {pushDeliveryNotice ? (
             <View style={styles.pushDeliveryNotice}>
               <Text style={styles.pushDeliveryNoticeText}>{pushDeliveryNotice}</Text>

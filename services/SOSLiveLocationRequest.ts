@@ -4,7 +4,7 @@ const BACKOFF_MS = [1_000, 3_000];
 const REQUEST_TIMEOUT_MS = 8_000;
 
 const abortError = () => new Error('GPS request cancelled');
-const wait = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+export const waitForSOSLocation = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
   if (signal.aborted) { reject(abortError()); return; }
   const cancel = () => { clearTimeout(timer); signal.removeEventListener('abort', cancel); reject(abortError()); };
   const timer = setTimeout(() => { signal.removeEventListener('abort', cancel); resolve(); }, ms);
@@ -44,6 +44,6 @@ export async function requestSOSLocation<T>(
       clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
     }
-    await wait(BACKOFF_MS[attempt], signal);
+    await waitForSOSLocation(BACKOFF_MS[attempt], signal);
   }
 }

@@ -5,6 +5,7 @@ import { AuthService } from '@/backend/auth/AuthService';
 import {
   SOS_LIVE_LOCATION_TASK,
   SOSLiveLocationService,
+  isUsableSOSFix,
 } from '@/services/SOSLiveLocationService';
 import { SOSLiveLocationStorage } from '@/storage/SOSLiveLocationStorage';
 
@@ -15,21 +16,30 @@ TaskManager.defineTask<{ locations?: Location.LocationObject[] }>(
       console.warn('[SafeMeLink SOS] LIVE_LOCATION_TASK_FAILED', { category: 'native_task' });
       return;
     }
-    const location = data?.locations?.at(-1);
-    if (!location) return;
+    const locations = data?.locations;
+    if (!locations?.length) return;
     try {
       const session = await AuthService.getSession();
       if (!session) return;
       const active = await SOSLiveLocationStorage.get(session.user.id);
       if (!active) return;
-      const outcome = await SOSLiveLocationService.publishBackgroundLocation(
+      // A late batch can belong to a prior SOS. Never attach an old fix to the new event.
+      const startedAt = Date.parse(active.startedAt);
+      if (!Number.isFinite(startedAt)) return;
+      let location: (Location.LocationObject & { coords: { accuracy: number } }) | undefined;
+      for (const fix of locations) {
+        if (fix.timestamp < startedAt || !isUsableSOSFix(fix)) continue;
+        if (!location || fix.timestamp > location.timestamp ||
+            (fix.timestamp === location.timestamp && fix.coords.accuracy < location.coords.accuracy)) {
+          location = fix;
+        }
+      }
+      if (!location) return;
+      await SOSLiveLocationService.publishBackgroundLocation(
         session.user.id,
         active.sosId,
         location,
       );
-      if (outcome === 'inactive') {
-        await SOSLiveLocationService.stop(session.user.id, active.sosId);
-      }
     } catch (taskError: unknown) {
       console.warn('[SafeMeLink SOS] LIVE_LOCATION_TASK_FAILED', {
         category: taskError instanceof Error ? taskError.name : 'unknown',

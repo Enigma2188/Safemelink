@@ -40,7 +40,7 @@ function fixture() {
     row: value => { row = { ...row, ...value }; }, get now() { return now; } };
 }
 const cases = [
-  ['actual Android screen: focus/background/account guards and stale navigator callback', async () => {
+  ...['android', 'ios'].map(platform => [platform + ' screen: focus/background/account guards and stale navigator callback', async () => {
     const f = fixture(), values = [], refs = [], effects = [], urls = [];
     let stateIndex = 0, refIndex = 0, effectIndex = 0, focused = true, user = 'A', currentSOS = ID, appListener;
     const modules = {
@@ -55,7 +55,7 @@ const cases = [
       'expo-router': { useLocalSearchParams: () => ({ id: currentSOS }), useRouter: () => ({ canGoBack: () => false, replace() {} }) },
       'react-native-safe-area-context': { SafeAreaView: 'SafeArea' },
       'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-      'react-native': { ScrollView: 'ScrollView', View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: x => x },
+      'react-native': { Platform: { OS: platform }, ScrollView: 'ScrollView', View: 'View', Text: 'Text', Pressable: 'Pressable', StyleSheet: { create: x => x },
         Linking: { openURL: async url => urls.push(url) }, BackHandler: { addEventListener: () => ({ remove() {} }) },
         AppState: { currentState: 'active', addEventListener: (_event, fn) => { appListener = fn; return { remove() {} }; } } },
       react: {
@@ -80,7 +80,8 @@ const cases = [
     const openMap = nodes(tree).find(node => node.type === 'Pressable' && node.props.children?.props.children === 'Apri mappa Live SOS').props.onPress;
     openMap(); const opened = nodes(render()).find(node => node.type === 'Map');
     assert.ok(opened.props.authorized); assert.equal(opened.props.selection.position.latitude, 1);
-    f.holdStatus(); await f.advance(15_000);
+    await f.advance(4_999); assert.equal(f.reads, 1);
+    f.holdStatus(); await f.advance(1);
     const refreshing = nodes(render()).find(node => node.type === 'Map');
     assert.ok(refreshing && !refreshing.props.authorized); assert.equal(refreshing.props.selection.position, null);
     f.release(); await flush(); assert.ok(nodes(render()).find(node => node.type === 'Map').props.authorized);
@@ -113,7 +114,7 @@ const cases = [
     assert.ok(!nodes(render()).some(node => node.type === 'Map'), 'closed SOS removes map');
     user = null; assert.ok(!nodes(render()).some(node => node.type === 'Profile' || node.type === 'Map'));
     effects.forEach(effect => effect.cleanup?.()); assert.equal(f.timers, 0);
-  }],
+  }]),
   ['active refresh, pause/unmount and immediate foreground/focus recheck', async () => {
     const f = fixture(); f.controller.configure({ userId: 'A', sosId: ID }); await flush();
     assert.equal(f.state.kind, 'active'); assert.equal(f.timers, 1);
@@ -189,7 +190,7 @@ const cases = [
   }],
   ['Android route, foreground/focus wiring, protected profile and no new recipient GPS', async () => {
     const route = fs.readFileSync('app/sos/[id].tsx', 'utf8');
-    assert.match(route, /Platform\.OS === 'android' \? <AndroidReceivedSOSScreen \/> : <LegacyReceivedSOSScreen \/>/);
+    assert.match(route, /Platform\.OS === 'android' \|\| Platform\.OS === 'ios'\) \? <NativeReceivedSOSScreen \/> : <LegacyReceivedSOSScreen \/>/);
     const screen = fs.readFileSync('screens/AndroidReceivedSOSScreen.tsx', 'utf8');
     assert.match(screen, /focused && foreground && !isInitializing/); assert.match(screen, /value !== 'active'.*configure\(null\)/);
     assert.match(screen, /state\.kind === 'active' && state\.sos/); assert.match(screen, /<ReceivedEmergencyInformation/);

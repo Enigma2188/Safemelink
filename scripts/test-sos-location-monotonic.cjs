@@ -25,12 +25,12 @@ function model() {
   return { row, update };
 }
 function clientFixture(response, networkError = false) {
-  let calls = 0;
+  let calls = 0, lastObserved, lastAccuracy;
   const modules = {
     '@/backend/errors/BackendError': { BackendError: class extends Error {} },
     '@/backend/supabaseClient': { requireSupabaseClient: () => ({ rpc: (name, args) => {
       assert.equal(name, 'update_my_active_sos_location_result'); assert.equal(args.target_sos_id, 'remote');
-      calls++;
+      calls++; lastObserved = args.position_observed_at; lastAccuracy = args.position_accuracy;
       const promise = (async () => {
         if (networkError) throw new TypeError('synthetic network');
         return { data: typeof response === 'function' ? await response() : response, error: null };
@@ -41,7 +41,7 @@ function clientFixture(response, networkError = false) {
     'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
     '@/backend/repositories/SOSLifecycleRepository': { SOSLifecycleRepository: {} },
     '@/backend/auth/AuthService': { AuthService: { getSession: async () => ({ user: { id: 'A' } }) } },
-    '@/storage/SOSLiveLocationStorage': { SOSLiveLocationStorage: { get: async () => ({ sosId: 'remote' }), clear: async () => {} } },
+    '@/storage/SOSLiveLocationStorage': { SOSLiveLocationStorage: { get: async () => ({ sosId: 'remote', startedAt: new Date(NOW - 1000).toISOString() }), clear: async () => {} } },
     'expo-location': { hasStartedLocationUpdatesAsync: async () => false },
     'expo-task-manager': { defineTask: (_name, fn) => { modules.task = fn; } },
   };
@@ -59,13 +59,29 @@ function clientFixture(response, networkError = false) {
   let stops = 0;
   modules['@/services/SOSLiveLocationService'].SOSLiveLocationService.stop = async () => { stops++; };
   load('services/SOSLiveLocationBackgroundTask.ts');
-  return { run: () => modules.task({ data: { locations: [{ timestamp: NOW, coords: { latitude: 1, longitude: 2, accuracy: 10, speed: 2 } }] } }),
+  return { run: (locations = [{ timestamp: NOW, coords: { latitude: 1, longitude: 2, accuracy: 10, speed: 2 } }]) => modules.task({ data: { locations } }),
     repository: modules['@/backend/repositories/SOSLiveLocationRepository'].SOSLiveLocationRepository,
     stopTracking, get calls() { return calls; },
     publish: modules['@/services/SOSLiveLocationService'].SOSLiveLocationService.publishBackgroundLocation,
-    get stops() { return stops; } };
+    get lastAccuracy() { return lastAccuracy; }, get lastObserved() { return lastObserved; }, get stops() { return stops; } };
 }
 const cases = [
+  ['background batch discards pre-session fixes and keeps the newest usable observation', async () => {
+    const f = clientFixture('updated');
+    const fix = (timestamp, accuracy) => ({ timestamp, coords: { latitude: 1, longitude: 2, accuracy, speed: 2 } });
+    await f.run([fix(NOW - 2000, 10)]); assert.equal(f.calls, 0);
+    await f.run([fix(NOW, 10), fix(NOW - 10, 10), fix(NOW + 100, 200)]);
+    assert.equal(f.calls, 1); assert.equal(f.lastObserved, new Date(NOW).toISOString());
+  }],
+  ['equal-time observations in one batch prefer the narrower radius in either order; newer valid fix still wins', async () => {
+    const fix = (timestamp, accuracy) => ({ timestamp, coords: { latitude: 1, longitude: 2, accuracy, speed: 0 } });
+    for (const radii of [[80, 8], [8, 80]]) {
+      const f = clientFixture('updated'); await f.run(radii.map(radius => fix(NOW, radius)));
+      assert.equal(f.lastAccuracy, 8);
+    }
+    const f = clientFixture('updated'); await f.run([fix(NOW, 8), fix(NOW + 1000, 40)]);
+    assert.equal(f.lastAccuracy, 40); assert.equal(f.lastObserved, new Date(NOW + 1000).toISOString());
+  }],
   ['STATIC: owned row lock precedes comparison; atomic predicate covers all GPS fields', async () => {
     assert.ok(sql.indexOf('for update;') < sql.indexOf('position_observed_at <= locked_sos.location_updated_at'));
     assert.match(sql, /where target\.id = target_sos_id and target\.user_id = current_user_id\s+for update/);

@@ -1,7 +1,7 @@
 import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, BackHandler, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuth } from '@/backend/auth/AuthProvider';
 import { ReceivedEmergencyInformation } from '@/components/ReceivedEmergencyInformation';
@@ -13,7 +13,7 @@ const labels = { open: 'Attivo', accepted: 'Accettato', closed: 'Chiuso', cancel
 const initial: ReceivedDetailState = { context: null, kind: 'paused', sos: null, lifecycle: null,
   selection: { position: null, lastKnown: false, issue: null }, refreshedAt: null, accepting: false };
 
-export default function AndroidReceivedSOSScreen() {
+export default function NativeReceivedSOSScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const sosId = Array.isArray(params.id) ? params.id[0] : params.id;
   const { session, isInitializing } = useAuth();
@@ -79,6 +79,7 @@ export default function AndroidReceivedSOSScreen() {
   const openMap = () => {
     const verified = currentState();
     if (!verified?.selection.position || `${verified.context?.userId}:${verified.context?.sosId}` !== scope) return;
+    controller.current?.openLiveMap();
     mapOwner.current = scope;
     setMapRequest({ scope });
   };
@@ -117,12 +118,12 @@ export default function AndroidReceivedSOSScreen() {
       <Text style={styles.label}>Riferimento evento</Text><Text style={styles.value}>{state.sos.sos_id.slice(0, 8).toUpperCase()}</Text>
       {position ? <><Pressable accessibilityRole="button" style={styles.primary} onPress={() => void openNavigator()}><Text style={styles.buttonText}>Apri nel navigatore</Text></Pressable>
         <Text style={styles.notice}>Apre una posizione esterna: la mappa già aperta non segue automaticamente i nuovi aggiornamenti SOS.</Text>
-        <Text style={styles.notice}>La mappa interna usa Google Maps: il provider può conoscere l’area visualizzata. Si carica solo se la apri.</Text>
+        <Text style={styles.notice}>La mappa interna usa {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}. Il provider può conoscere l’area visualizzata. Si carica solo se la apri.</Text>
         <Pressable accessibilityRole="button" style={styles.secondary} onPress={openMap}><Text style={styles.link}>Apri mappa Live SOS</Text></Pressable></> : null}
       {state.sos.sos_status === 'open' ? <Pressable accessibilityRole="button" style={styles.primary} onPress={() => { if (currentState()) void controller.current?.accept(); }}><Text style={styles.buttonText}>Prendi in carico SOS</Text></Pressable> : null}
       {state.lifecycle?.accepted_by_me ? <Text style={styles.notice}>Hai preso in carico questo SOS.</Text> : null}
       <ReceivedEmergencyInformation key={`${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />
-      <ReceivedPersonalSafetyInformation key={`private:${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />
+      {Platform.OS === 'android' && <ReceivedPersonalSafetyInformation key={`private:${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />}
     </View> : null}
     {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
       selection={state.selection} verifiedAt={state.refreshedAt} /> : null}

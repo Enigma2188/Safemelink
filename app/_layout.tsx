@@ -4,7 +4,6 @@ import { StatusBar } from 'expo-status-bar';
 import { Image, StyleSheet, View } from 'react-native';
 import 'react-native-reanimated';
 import '@/services/SOSNetworkBackgroundTask';
-import '@/services/SOSLiveLocationBackgroundTask';
 
 import { AuthProvider } from '@/backend/auth/AuthProvider';
 import { OfflineStatusBanner } from '@/components/OfflineStatusBanner';

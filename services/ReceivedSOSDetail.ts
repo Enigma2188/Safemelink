@@ -53,7 +53,7 @@ const denied = (error: unknown) => {
     code === 'PGRST116' || ['unauthenticated', 'forbidden'].includes(classifyBackendError(cause));
 };
 
-// Android recipient only. No global polling, GPS acquisition or persistence.
+// Native recipient detail. No global polling, GPS acquisition or persistence.
 export class ReceivedSOSDetailController {
   private context: Context | null = null;
   private generation = 0;
@@ -61,6 +61,7 @@ export class ReceivedSOSDetailController {
   private inFlight = false;
   private pendingRefresh = false;
   private halted = false;
+  private watchingMap = false;
   private position: ReceivedPosition | null = null;
   private state: ReceivedDetailState = empty(null, 'paused');
   constructor(private readonly publish: (state: ReceivedDetailState) => void,
@@ -74,6 +75,7 @@ export class ReceivedSOSDetailController {
   private cancelTimer() { if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
   configure(context: Context | null) {
     this.generation++; this.cancelTimer(); this.context = context; this.position = null; this.halted = false;
+    this.watchingMap = false;
     this.pendingRefresh = !!context;
     this.emit(empty(context, context ? 'loading' : 'paused'));
     if (context) void this.refresh();
@@ -117,10 +119,22 @@ export class ReceivedSOSDetailController {
     this.emit({ context, kind: 'active', sos, lifecycle: { ...lifecycle, sos_status: sos.sos_status },
       selection, refreshedAt, accepting: false });
   }
+  openLiveMap() {
+    if (!this.context || this.state.kind !== 'active' || this.watchingMap) return;
+    this.watchingMap = true;
+    if (this.timer !== null) {
+      this.cancelTimer();
+      this.scheduleRefresh();
+    }
+  }
+  private scheduleRefresh() {
+    const delay = this.watchingMap ? 5_000 : 15_000;
+    this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, delay);
+  }
   private finish() {
     this.inFlight = false;
     if (this.pendingRefresh && this.context && !this.halted) { void this.refresh(); return; }
-    if (this.context && !this.halted) this.timer = setTimeout(() => { this.timer = null; void this.refresh(); }, 15_000);
+    if (this.context && !this.halted) this.scheduleRefresh();
   }
   async refresh() {
     if (!this.context || this.halted) return;
@@ -131,7 +145,7 @@ export class ReceivedSOSDetailController {
     try { await this.read(generation, context); }
     catch (error) {
       if (this.current(generation, context)) {
-        this.position = null; this.halted = denied(error);
+        this.watchingMap = false; this.position = null; this.halted = denied(error);
         this.emit(empty(context, this.halted ? 'denied' : 'error'));
       }
     } finally { this.finish(); }
@@ -148,7 +162,7 @@ export class ReceivedSOSDetailController {
       await this.read(generation, context);
     } catch (error) {
       if (this.current(generation, context)) {
-        this.position = null; this.halted = denied(error);
+        this.watchingMap = false; this.position = null; this.halted = denied(error);
         this.emit(empty(context, this.halted ? 'denied' : 'error'));
       }
     } finally { this.finish(); }

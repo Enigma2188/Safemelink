@@ -13,8 +13,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "SafeMeLink usa la posizione per il Radar, gli SOS e le richieste di aiuto nelle vicinanze.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "Se aderisci alla rete SOS, SafeMeLink aggiorna occasionalmente la posizione anche in background per inviarti emergenze realmente vicine.",
-        "NSLocationAlwaysUsageDescription": "Se aderisci alla rete SOS, SafeMeLink aggiorna occasionalmente la posizione anche in background per inviarti emergenze realmente vicine.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Durante un tuo SOS, SafeMeLink aggiorna la posizione anche a schermo bloccato per mostrarla a chi è autorizzato. Se aderisci alla rete SOS, usa la posizione anche per segnalarti emergenze vicine.",
+        "NSLocationAlwaysUsageDescription": "Durante un tuo SOS, SafeMeLink aggiorna la posizione anche a schermo bloccato per mostrarla a chi è autorizzato. Se aderisci alla rete SOS, usa la posizione anche per segnalarti emergenze vicine.",
         "NSMicrophoneUsageDescription": "SafeMeLink usa il microfono solo quando la modalita ascolto della parola d'ordine e attiva.",
         "NSSpeechRecognitionUsageDescription": "SafeMeLink usa il riconoscimento vocale per attivare la parola d'ordine configurata."
       }
@@ -58,7 +58,7 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "SafeMeLink usa la posizione per la Rete SafeMeLink, gli SOS e le richieste di aiuto nelle vicinanze.",
-          "locationAlwaysAndWhenInUsePermission": "Se aderisci alla rete SOS, SafeMeLink aggiorna occasionalmente la posizione anche in background per inviarti emergenze realmente vicine.",
+          "locationAlwaysAndWhenInUsePermission": "Durante un tuo SOS, SafeMeLink aggiorna la posizione anche a schermo bloccato per mostrarla a chi è autorizzato. Se aderisci alla rete SOS, usa la posizione anche per segnalarti emergenze vicine.",
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true,
           "isIosBackgroundLocationEnabled": true

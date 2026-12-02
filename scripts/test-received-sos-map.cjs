@@ -3,16 +3,16 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
 const nodes = tree => !tree ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : typeof tree !== 'object' ? [] : [tree, ...nodes(tree.props?.children)];
-function fixture(configured = true, native = true) {
+function fixture(configured = true, native = true, os = 'android') {
   const values = [], refs = [], effects = [], cameras = [], timers = new Map();
   let si = 0, ri = 0, ei = 0, loads = 0, timerId = 0;
   const modules = {
     'expo-constants': { default: { expoConfig: { extra: { androidMapsConfigured: configured } } } },
-    'react-native': { Platform: { OS: 'android' }, UIManager: { getViewManagerConfig: () => native ? {} : null },
+    'react-native': { Platform: { OS: os }, UIManager: { getViewManagerConfig: () => native ? {} : null },
       View: 'View', Text: 'Text', Pressable: 'Button', StyleSheet: { create: x => x, absoluteFill: {}, absoluteFillObject: {} } },
     '@/services/ReceivedSOSDetail': { describePositionAge: () => 'age' },
     'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
-    'react-native-maps': { default: 'NativeMap', Marker: 'Marker', PROVIDER_GOOGLE: 'google' },
+    'react-native-maps': { default: 'NativeMap', Marker: 'Marker', Circle: 'Circle', PROVIDER_GOOGLE: 'google' },
     react: {
       Component: class {},
       useState: initial => { const i = si++; if (!(i in values)) values[i] = initial; return [values[i], v => { values[i] = v; }]; },
@@ -42,6 +42,13 @@ function fixture(configured = true, native = true) {
 for (const [configured, native] of [[false, true], [true, false]]) {
   const f = fixture(configured, native); f.render(); const tree = f.render();
   assert.equal(f.loads, 0); assert.ok(!nodes(tree).some(n => n.type === 'NativeMap')); f.cleanup();
+}
+{
+  const ios = fixture(false, true, 'ios'); ios.render();
+  const map = nodes(ios.render()).find(node => node.type === 'NativeMap');
+  assert.ok(map); assert.equal(map.props.provider, undefined);
+  map.props.onRegionChangeComplete({}, undefined);
+  ios.cleanup();
 }
 console.log('PASS missing key/native capability: safe fallback without SDK loading');
 {
@@ -88,6 +95,21 @@ console.log('PASS bounded native readiness timeout hides unavailable map');
   f.cleanup();
 }
 console.log('PASS native render failure also removes misleading follow/recenter controls');
+{
+  const f = fixture(); f.render(); f.render();
+  const circle = tree => nodes(tree).find(n => n.type === 'Circle');
+  const at = accuracy => ({ ...f.selection, position: { ...f.selection.position, accuracy } });
+  let tree = f.render({ selection: at(28) });
+  assert.equal(circle(tree)?.props.radius, 28);
+  assert.equal(circle(tree).props.center.latitude, f.selection.position.latitude);
+  tree = f.render({ selection: at(9) }); assert.equal(circle(tree).props.radius, 9);
+  tree = f.render({ authorized: false }); assert.equal(circle(tree), undefined);
+  for (const accuracy of [null, 0, -1, Infinity, NaN]) {
+    tree = f.render({ authorized: true, selection: at(accuracy) }); assert.equal(circle(tree), undefined);
+  }
+  f.cleanup();
+}
+console.log('PASS estimated accuracy circle follows the authorized fix and disappears with permission or radius loss');
 const config = require('../app.config.js');
 const previous = process.env.SAFEMELINK_ANDROID_MAPS_API_KEY;
 try {
