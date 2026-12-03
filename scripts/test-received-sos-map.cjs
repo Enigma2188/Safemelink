@@ -6,11 +6,16 @@ const nodes = tree => !tree ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : t
 function fixture(configured = true, native = true, os = 'android') {
   const values = [], refs = [], effects = [], cameras = [], timers = new Map();
   let si = 0, ri = 0, ei = 0, loads = 0, timerId = 0;
+  let motionChanged;
   const modules = {
     'expo-constants': { default: { expoConfig: { extra: { androidMapsConfigured: configured } } } },
     'react-native': { Platform: { OS: os }, UIManager: { getViewManagerConfig: () => native ? {} : null },
+      AccessibilityInfo: {
+        addEventListener: (_, listener) => { motionChanged = listener; return { remove() { motionChanged = undefined; } }; },
+        isReduceMotionEnabled: () => Promise.resolve(false),
+      },
       View: 'View', Text: 'Text', Pressable: 'Button', StyleSheet: { create: x => x, absoluteFill: {}, absoluteFillObject: {} } },
-    '@/services/ReceivedSOSDetail': { describePositionAge: () => 'age' },
+    '@/services/ReceivedSOSDetail': { describePositionAge: () => 'age', POSITION_STALE_AFTER_MS: 120_000 },
     'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
     'react-native-maps': { default: 'NativeMap', Marker: 'Marker', Circle: 'Circle', PROVIDER_GOOGLE: 'google' },
     react: {
@@ -36,7 +41,8 @@ function fixture(configured = true, native = true, os = 'android') {
     for (const effect of effects) if (effect.dirty) { effect.cleanup?.(); effect.cleanup = effect.fn(); effect.dirty = false; }
     return tree;
   }
-  return { render, cameras, timers, get loads() { return loads; }, selection,
+  return { render, cameras, timers, motion: enabled => motionChanged(enabled),
+    tick() { const [id, fn] = timers.entries().next().value; timers.delete(id); fn(); }, get loads() { return loads; }, selection,
     cleanup: () => effects.forEach(e => e.cleanup?.()) };
 }
 for (const [configured, native] of [[false, true], [true, false]]) {
@@ -80,6 +86,21 @@ console.log('PASS missing key/native capability: safe fallback without SDK loadi
   f.cleanup(); first.props.onMapReady(); recenter(); assert.equal(f.cameras.length, before); assert.equal(f.timers.size, 0);
 }
 console.log('PASS actual map component: marker updates, pan, recenter, refresh shield and obsolete callbacks');
+for (const os of ['android', 'ios']) {
+  const f = fixture(true, true, os);
+  f.render();
+  const map = nodes(f.render()).find(n => n.type === 'NativeMap');
+  map.props.onMapReady();
+  const capture = nodes(f.render()).find(n => n.props.onStartShouldSetResponderCapture).props.onStartShouldSetResponderCapture;
+  assert.equal(capture({nativeEvent:{touches:[{}, {}]}}), false, 'native pinch keeps the gesture');
+  const before = f.cameras.length;
+  const tree = f.render({selection:{...f.selection, position:{...f.selection.position, latitude:7}}});
+  assert.equal(f.cameras.length, before);
+  assert.equal(nodes(tree).find(n => n.type === 'Marker').props.coordinate.latitude, 7);
+  nodes(tree).find(n => n.type === 'Button').props.onPress();
+  assert.equal(f.cameras.at(-1).center.latitude, 7);
+  f.cleanup();
+}
 {
   const f = fixture(); f.render(); f.render(); assert.equal(f.timers.size, 1);
   [...f.timers.values()][0](); const tree = f.render(); assert.ok(!nodes(tree).some(n => n.type === 'NativeMap'));
@@ -110,6 +131,41 @@ console.log('PASS native render failure also removes misleading follow/recenter 
   f.cleanup();
 }
 console.log('PASS estimated accuracy circle follows the authorized fix and disappears with permission or radius loss');
+for (const os of ['android', 'ios']) {
+  const f = fixture(true, true, os);
+  const now = Date.UTC(2026, 11, 2, 12);
+  const fix = (delta, extra = {}) => ({
+    ...f.selection, position: { ...f.selection.position, observedAt: new Date(now + delta).toISOString() }, ...extra,
+  });
+  const wave = tree => nodes(tree).find(n => n.type === 'Circle' && n.props.strokeWidth === 2);
+  const draw = (selection, authorized = true) => {
+    f.render({ selection, authorized, verifiedAt: now });
+    return f.render();
+  };
+  f.render({ selection: fix(-400_000), verifiedAt: now });
+  nodes(f.render()).find(n => n.type === 'NativeMap').props.onMapReady();
+  f.motion(false);
+  assert.equal(wave(draw(fix(-400_000))), undefined, 'opening does not replay a fix');
+  assert.equal(wave(draw(fix(-120_000))), undefined, 'a newer but stale fix remains stationary');
+  assert.equal(wave(draw(fix(1))), undefined, 'future time is never animated');
+  assert.ok(wave(draw(fix(-7000))), 'fresh GPS time even at the same coordinate');
+  f.tick(); assert.ok(wave(f.render()).props.radius > 8);
+  assert.equal(wave(draw(fix(-7000), false)), undefined);
+  assert.equal(f.timers.size, 0, 'authorization loss cancels the animation');
+  assert.equal(wave(draw(fix(-7000))), undefined, 'a status refresh cannot replay a fix');
+  assert.equal(wave(draw(fix(-8000))), undefined);
+  assert.equal(wave(draw(fix(-6000, {lastKnown:true, issue:'unchanged'}))), undefined);
+  assert.equal(wave(draw(fix(-6000))), undefined, 'cached sample cannot replay');
+  f.motion(true); assert.equal(wave(draw(fix(-5000))), undefined);
+  f.motion(false); assert.equal(wave(draw(fix(-5000))), undefined, 'opting into motion cannot replay a sample');
+  assert.ok(wave(draw(fix(-4000))));
+  for (let frame = 0; frame < 12; frame++) f.tick();
+  assert.equal(wave(f.render()), undefined); assert.equal(f.timers.size, 0);
+  assert.ok(wave(draw(fix(-2000)))); f.motion(true);
+  assert.equal(wave(f.render()), undefined);
+  assert.equal(f.timers.size, 0); f.cleanup();
+}
+console.log('PASS one-shot wave, freshness boundary, permission, motion preference and no replay on both platforms');
 const config = require('../app.config.js');
 const previous = process.env.SAFEMELINK_ANDROID_MAPS_API_KEY;
 try {

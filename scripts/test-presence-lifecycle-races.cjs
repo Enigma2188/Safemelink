@@ -28,6 +28,53 @@ async function nearby() {
  await api.startBackgroundUpdates();assert.equal(await api.publishBackgroundLocation({...point,coords:{...point.coords,latitude:NaN}},'A'),false);
  assert.equal(await api.publishBackgroundLocation(point,'A'),true);assert.equal(publishes,1);assert.equal(cacheWrites,1);
 }
+async function verifyPresenceOptionsAndBatch(platform) {
+ const taskName = 'SAFEMELINK_SOS_NETWORK_LOCATION';
+ let existing = { distanceInterval: 100, deferredUpdatesDistance: 100, timeInterval: 600_000, deferredUpdatesInterval: 600_000 };
+ let starts = 0;
+ const publications = [];
+ const permission = async () => ({ status: 'granted' });
+ const session = { user: { id: 'alice' }, expires_at: Date.now() / 1000 + 300 };
+ const service = load('services/SOSNetworkPresenceService.ts', {
+  'react-native': { Platform: { OS: platform } },
+  'expo-notifications': {},
+  'expo-task-manager': { isAvailableAsync: async () => true, getTaskOptionsAsync: async () => existing },
+  'expo-location': {
+   Accuracy: { Balanced: 3 }, ActivityType: { Other: 0 },
+   getForegroundPermissionsAsync: permission, getBackgroundPermissionsAsync: permission,
+   hasStartedLocationUpdatesAsync: async () => existing !== null,
+   startLocationUpdatesAsync: async (name, options) => { assert.equal(name, taskName); starts++; existing = options; },
+  },
+  '@/services/SOSSessionTimeout': { getSOSSessionWithTimeout: async () => session },
+  '@/backend/repositories/SOSNetworkPresenceRepository': { SOSNetworkPresenceRepository: { updatePresence: async (value) => publications.push(value) } },
+  '@/storage/SOSNetworkLocationStorage': { SOSNetworkLocationStorage: { save: async () => {} } },
+ });
+ const api = service.SOSNetworkPresenceService;
+ await api.startBackgroundUpdates();
+ await api.startBackgroundUpdates();
+ assert.equal(starts, platform === 'android' ? 1 : 0, 'upgrade an old Android task only once');
+ existing = null;
+ await api.startBackgroundUpdates();
+ assert.equal(existing.timeInterval, 600_000);
+ assert.equal(existing.distanceInterval, platform === 'android' ? 0 : 100);
+ assert.equal(existing.deferredUpdatesDistance, platform === 'android' ? 0 : 100);
+ assert.equal(existing.deferredUpdatesInterval, platform === 'android' ? 0 : 600_000);
+ let task;
+ load('services/SOSNetworkBackgroundTask.ts', {
+  'expo-task-manager': { defineTask: (name, fn) => { assert.equal(name, taskName); task = fn; } },
+  '@/backend/auth/AuthService': { AuthService: { getSession: async () => session } },
+  '@/services/SOSNetworkPresenceService': service,
+ });
+ const now = Date.now();
+ const fix = (timestamp, accuracy) => ({ timestamp, coords: { latitude: 44, longitude: 10, accuracy } });
+ const good = fix(now - 5_000, 100);
+ const invalid = [fix(now, 101), fix(now - 700_000, 8), fix(now + 180_000, 8)];
+ await task({ data: { locations: [...invalid, good, fix(now - 20_000, 90)] } });
+ assert.equal(publications.length, 1);
+ assert.equal(publications[0].observedAt, new Date(good.timestamp).toISOString());
+ await task({ data: { locations: invalid } });
+ assert.equal(publications.length, 1, 'no invented fix when all samples are unsuitable');
+}
 async function neighborhood(holdLocation) {
  let gpsRelease,rpcRelease,holdGPS=holdLocation,holdRPC=!holdLocation,pref=false,published=0;const calls=[];
  const api=load('services/NeighborhoodNetworkService.ts',{
@@ -50,4 +97,4 @@ async function timeout() {
  },{AbortController,setTimeout:fn=>{fire=fn;return 1;},clearTimeout(){}});
  const request=api.SOSNetworkPresenceRepository.getPreference();const rejection=assert.rejects(request,error=>error instanceof api.SOSNetworkPresenceTimeoutError);fire();await rejection;assert.equal(aborted,true);
 }
-(async()=>{await nearby();await neighborhood(true);await neighborhood(false);await timeout();console.log('PASS real presence services: late start/stop, GPS after OFF, malformed fixes, neighborhood OFF wins pending GPS/RPC, abort-ignoring request timeout');})().catch(error=>{console.error(error);process.exitCode=1;});
+(async()=>{await nearby();for (const platform of ['android', 'ios']) await verifyPresenceOptionsAndBatch(platform);await neighborhood(true);await neighborhood(false);await timeout();console.log('PASS real presence services: late start/stop, GPS after OFF, malformed fixes, neighborhood OFF wins pending GPS/RPC, abort-ignoring request timeout');})().catch(error=>{console.error(error);process.exitCode=1;});

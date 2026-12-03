@@ -3,6 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 
 import { AuthService } from '@/backend/auth/AuthService';
 import {
+  isUsableNetworkFix,
   SOS_NETWORK_LOCATION_TASK,
   SOSNetworkPresenceService,
 } from '@/services/SOSNetworkPresenceService';
@@ -21,7 +22,8 @@ TaskManager.defineTask<BackgroundLocationTaskData>(
       return;
     }
 
-    const latestLocation = data?.locations?.reduce<Location.LocationObject | null>(
+    const now = Date.now();
+    const latestLocation = data?.locations?.filter((fix) => isUsableNetworkFix(fix, now)).reduce<Location.LocationObject | null>(
       (latest, location) => (!latest || location.timestamp > latest.timestamp ? location : latest),
       null,
     );

@@ -18,6 +18,7 @@ function fixture(outcome, reason = 'send_failed') {
       if (outcome === 'throw') throw new Error('controlled-native-error');
       if (outcome === 'malformed') return undefined;
       return { attemptId: '11111111-1111-4111-8111-111111111111', status: outcome, reason,
+        requestedAtMs: 1796238000000, sentConfirmedAtMs: outcome === 'sent' ? 1796238004000 : null,
         requested: !['sim_absent', 'sim_not_ready', 'default_sim_missing'].includes(reason), delivery: 'not_verified' };
     } } },
     '@/services/PhoneIdentity': { getPhoneIdentityKey: p => p },
@@ -41,6 +42,11 @@ function fixture(outcome, reason = 'send_failed') {
     ['unknown', 'uncertain', 'unknown'], ['throw', 'uncertain', 'unknown'], ['malformed', 'uncertain', 'unknown']]) {
     const f = fixture(native); const result = await f.send();
     assert.equal(result.status, expected); assert.equal(f.states[0], state);
+    if (native === 'sent' || native === 'unknown') {
+      assert.equal(result.firstRequestAtMs, 1796238000000);
+      assert.match(feedback.automaticSmsFeedback(result), /Prima richiesta SMS ad Android alle/);
+    }
+    assert.equal(result.lastSentConfirmedAtMs, native === 'sent' ? 1796238004000 : undefined);
     if (expected === 'uncertain') { assert.equal(result.sentCount, 0); assert.match(feedback.automaticSmsFeedback(result), /incerto/); }
     if (expected === 'sent') assert.match(feedback.automaticSmsFeedback(result), /consegna ai destinatari non è verificata/);
     await f.send(); assert.equal(f.calls.length, 1, 'no automatic retry after any outcome');
@@ -53,6 +59,11 @@ function fixture(outcome, reason = 'send_failed') {
   const denied = fixture('sent'); denied.deny(); assert.equal((await denied.send()).status, 'permission_required'); assert.equal(denied.calls.length, 0);
   const other = fixture('sent'); other.switchAccount(); await other.send(); assert.equal(other.calls.length, 0);
   const kotlin = fs.readFileSync('modules/safemelink-sms/android/src/main/java/com/tiziano/safemelink/sms/SosSmsSender.kt', 'utf8');
+  const uri = kotlin.match(/Uri\.parse\("([a-z-]+):\/\/([a-z]+)\//);
+  assert.ok(uri, 'the per-part intent carries a data URI');
+  assert.ok(kotlin.includes('addDataScheme("' + uri[1] + '")'));
+  assert.ok(kotlin.includes('addDataAuthority("' + uri[2] + '", null)'));
+  assert.match(kotlin, /registerReceiver\(context, receiver, filter,/);
   assert.match(kotlin, /SENT_TIMEOUT_MS = 6_000L/);
   assert.match(source, /await Promise.all\(pendingResults\)/);
   assert.match(kotlin, /RECEIVER_NOT_EXPORTED/); assert.match(kotlin, /UUID.randomUUID/);

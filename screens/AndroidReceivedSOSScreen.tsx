@@ -20,6 +20,7 @@ export default function NativeReceivedSOSScreen() {
   const userId = session?.user.id;
   const focused = useIsFocused();
   const router = useRouter();
+  const scroll = useRef<ScrollView>(null);
   const [foreground, setForeground] = useState(AppState.currentState === 'active');
   const [state, setState] = useState<ReceivedDetailState>(initial);
   const [navigationError, setNavigationError] = useState(false);
@@ -82,10 +83,13 @@ export default function NativeReceivedSOSScreen() {
     controller.current?.openLiveMap();
     mapOwner.current = scope;
     setMapRequest({ scope });
+    scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
-  return <SafeAreaView style={styles.safe}><ScrollView contentContainerStyle={styles.container}>
+  return <SafeAreaView style={styles.safe}><ScrollView ref={scroll} contentContainerStyle={styles.container}>
     <Text accessibilityRole="header" style={styles.title}>SOS SafeMeLink</Text>
+    {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
+      selection={state.selection} verifiedAt={state.refreshedAt} /> : null}
     {!userId && !isInitializing ? <Text style={styles.notice}>Accedi per visualizzare questo SOS.</Text> : null}
     {!sosId ? <Text style={styles.notice}>Identificativo SOS non disponibile.</Text> : null}
     {visible && state.kind === 'loading' ? <Text accessibilityLiveRegion="polite" style={styles.notice}>
@@ -106,8 +110,7 @@ export default function NativeReceivedSOSScreen() {
         <Text style={styles.mapHint}>Il navigatore apre il punto selezionato e non segue automaticamente i nuovi aggiornamenti SOS.</Text>
       </View> : null}
     </View> : null}
-    {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
-      selection={state.selection} verifiedAt={state.refreshedAt} /> : null}
+
     {visible && state.kind === 'active' && state.sos ? <View style={styles.card}>
       <Text style={styles.label}>Data e ora SOS</Text><Text style={styles.value}>{new Date(state.sos.event_time).toLocaleString()}</Text>
       <Text style={styles.label}>{state.selection.lastKnown ? 'Ultima posizione conosciuta' : 'Posizione'}</Text>

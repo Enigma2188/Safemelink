@@ -6,6 +6,8 @@ export type SosSmsNativeResult = {
   reason: string;
   requested: boolean;
   delivery: 'not_verified';
+  requestedAtMs?: number | null;
+  sentConfirmedAtMs?: number | null;
 };
 
 export type SmsDeviceState = {

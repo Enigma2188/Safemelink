@@ -28,6 +28,7 @@ import { SOSNetworkLocationStorage } from '@/storage/SOSNetworkLocationStorage';
 export type SOSNetworkAvailabilityStatus =
   | 'loading'
   | 'off'
+  | 'position_unconfirmed'
   | 'available'
   | 'foreground_permission_required'
   | 'background_permission_required'
@@ -133,7 +134,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
         }
         setEnabledState(storedEnabled);
         setLoadedUserId(userId);
-        setStatus(storedEnabled ? 'available' : 'off');
+        setStatus(storedEnabled ? 'loading' : 'off');
         console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PREFERENCE_LOADED', {
           enabled: storedEnabled,
         });
@@ -197,6 +198,8 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
         return;
       }
       operationInFlight = true;
+      setStatus('loading');
+      setMessage('Verifica della posizione per la Rete SOS…');
       let backgroundError: unknown = null;
       try {
         try {
@@ -217,26 +220,23 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
             return;
           }
           consecutiveFailures = published ? 0 : consecutiveFailures + 1;
-          setStatus(
-            backgroundPermissionMissing
-              ? 'background_permission_required'
-              : !notificationPermission.granted
-                ? 'notification_permission_required'
-                : backgroundError
-                  ? 'error'
-                  : 'available',
-          );
-          setMessage(
-            backgroundPermissionMissing
-              ? 'Presenza attiva mentre usi SafeMeLink. Consenti la posizione sempre per ricevere SOS anche in background.'
-                : !notificationPermission.granted
-                  ? 'Rete SOS attiva. Autorizza le notifiche per ricevere le richieste di aiuto.'
-                : backgroundError
-                ? 'Presenza foreground attiva. Aggiornamento background temporaneamente non disponibile.'
-                : published
-              ? 'Disponibile per ricevere richieste SOS nelle vicinanze.'
-              : 'Posizione poco precisa: SafeMeLink riproverà più tardi.',
-          );
+          if (!published) {
+            setStatus('position_unconfirmed');
+            setMessage('Posizione per la Rete SOS non aggiornata. SafeMeLink riproverà automaticamente.');
+          } else if (backgroundPermissionMissing) {
+            setStatus('background_permission_required');
+            setMessage('Posizione aggiornata. Consenti la posizione sempre per aggiornarti anche in background.');
+          } else if (!notificationPermission.granted) {
+            setStatus('notification_permission_required');
+            setMessage('Posizione aggiornata. Autorizza le notifiche per ricevere gli avvisi SOS.');
+          } else if (backgroundError) {
+            setStatus('error');
+            setMessage('Posizione aggiornata con app aperta. Aggiornamento in background non disponibile.');
+          } else {
+            setStatus('available');
+            setMessage('Posizione per la Rete SOS aggiornata alle ' +
+              new Date().toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) + '.');
+          }
         }
       } catch (refreshError: unknown) {
         consecutiveFailures += 1;
@@ -303,7 +303,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
         if (nextEnabled) {
           console.info('[SafeMeLink Rete SOS] SOS_NETWORK_OPT_IN_REQUESTED');
-          const permissionState = await SOSNetworkPresenceService.requestPermissions();
+          await SOSNetworkPresenceService.requestPermissions();
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
@@ -313,47 +313,10 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
             await SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
             return;
           }
+          // The enabled-state effect owns both task startup and the first publication.
+          setStatus('loading');
           setEnabledState(true);
           setLoadedUserId(expectedUserId);
-
-          let backgroundStarted = false;
-          if (permissionState.backgroundGranted) {
-            try {
-              await SOSNetworkPresenceService.startBackgroundUpdates();
-              backgroundStarted = true;
-            } catch (startError: unknown) {
-              console.warn('[SafeMeLink Rete SOS] Task background non avviato.', {
-                category: startError instanceof Error ? startError.name : 'unknown',
-              });
-            }
-          }
-          if (activeUserIdRef.current !== expectedUserId) return;
-          const published = await SOSNetworkPresenceService.publishForegroundPresence(
-            expectedUserId,
-          );
-          const notificationPermission =
-            await SOSNetworkPresenceService.getNotificationPermissionState();
-          if (activeUserIdRef.current !== expectedUserId) {
-            return;
-          }
-          setStatus(
-            !permissionState.backgroundGranted || !backgroundStarted
-              ? 'background_permission_required'
-              : !notificationPermission.granted
-                ? 'notification_permission_required'
-                : 'available',
-          );
-          setMessage(
-            !permissionState.backgroundGranted
-              ? 'Presenza attiva mentre usi SafeMeLink. Consenti la posizione sempre per ricevere SOS anche in background.'
-              : !backgroundStarted
-                ? 'Presenza foreground attiva. Aggiornamento background temporaneamente non disponibile.'
-                : !notificationPermission.granted
-                  ? 'Rete SOS attiva. Autorizza le notifiche per ricevere le richieste di aiuto.'
-                : published
-              ? 'Disponibile per ricevere richieste SOS nelle vicinanze.'
-              : 'Rete SOS attiva. La posizione verrà aggiornata appena sarà più precisa.',
-          );
         } else {
           generationRef.current += 1;
           let stopError: unknown = null;

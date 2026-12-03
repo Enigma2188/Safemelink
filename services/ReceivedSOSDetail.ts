@@ -19,15 +19,18 @@ export function selectReceivedPosition(previous: ReceivedPosition | null, row: R
     observedAt: row.location_updated_at }, lastKnown: false, issue: null };
 }
 
+export const POSITION_STALE_AFTER_MS = 120_000;
+
 export function describePositionAge(observedAt: string | null, now: number) {
   if (!observedAt) return 'Ora di rilevazione non disponibile: freschezza non verificabile.';
   const time = Date.parse(observedAt);
   if (!Number.isFinite(time)) return 'Timestamp non valido: freschezza non verificabile.';
   if (time > now) return 'Timestamp futuro anomalo: non considerare questa posizione recente.';
   const seconds = Math.floor((now - time) / 1000);
+  if (seconds === 1) return 'Rilevata 1 secondo fa';
   if (seconds < 60) return `Rilevata ${seconds} secondi fa`;
   const minutes = Math.floor(seconds / 60);
-  return minutes >= 2 ? `Posizione obsoleta: rilevata ${minutes} minuti fa` : `Rilevata ${minutes} minuto fa`;
+  return now - time >= POSITION_STALE_AFTER_MS ? `Posizione obsoleta: rilevata ${minutes} minuti fa` : `Rilevata ${minutes} minuto fa`;
 }
 
 type Context = { userId: string; sosId: string };

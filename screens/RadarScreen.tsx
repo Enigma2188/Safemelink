@@ -11,6 +11,7 @@ import {
 
 const statusCopy: Record<SOSNetworkAvailabilityStatus, string> = {
   loading: 'Verifica della partecipazione in corso…',
+  position_unconfirmed: 'Posizione per la Rete SOS da verificare.',
   off: 'Non hai ancora aderito alla Rete SafeMeLink.',
   available: 'La tua partecipazione alla rete è attiva.',
   foreground_permission_required:

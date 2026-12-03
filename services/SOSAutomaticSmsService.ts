@@ -20,6 +20,8 @@ export type SOSAutomaticSmsResult = {
     | 'session_changed';
   previouslyAttemptedCount?: number;
   requestedCount?: number;
+  firstRequestAtMs?: number;
+  lastSentConfirmedAtMs?: number;
   unknownCount?: number;
   errorReasons?: string[];
   sentCount: number;
@@ -281,6 +283,8 @@ export const SOSAutomaticSmsService = {
     let failedCount = 0;
     let unknownCount = 0;
     let requestedCount = 0;
+    let firstRequestAtMs: number | undefined;
+    let lastSentConfirmedAtMs: number | undefined;
     let previouslyAttemptedCount = 0;
     const errorReasons: string[] = [];
     // At most three sends. Prepare recipients serially for consent/account/dedupe,
@@ -307,7 +311,17 @@ export const SOSAutomaticSmsService = {
           if (!result || !/^[0-9a-f-]{36}$/i.test(result.attemptId) || result.delivery !== 'not_verified' ||
             !['sent', 'failed', 'unknown'].includes(result.status) || typeof result.requested !== 'boolean' ||
             (result.status === 'sent' && !result.requested)) throw new Error('invalid_native_result');
-          if (result.requested) requestedCount++;
+          if (result.requested) {
+            requestedCount++;
+            const time = result.requestedAtMs;
+            if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+              firstRequestAtMs = Math.min(firstRequestAtMs ?? time, time);
+            }
+          }
+          const confirmed = result.sentConfirmedAtMs;
+          if (result.status === 'sent' && typeof confirmed === 'number' && Number.isFinite(confirmed) && confirmed > 0) {
+            lastSentConfirmedAtMs = Math.max(lastSentConfirmedAtMs ?? confirmed, confirmed);
+          }
           const safeReason = ['permission_missing', 'invalid_input', 'telephony_unavailable', 'sim_absent',
             'sim_not_ready', 'default_sim_missing', 'sim_check_unavailable', 'radio_off', 'no_service',
             'limit_exceeded', 'send_failed', 'sent_confirmation_timeout', 'native_result_unknown', 'setup_failed'].includes(result.reason)
@@ -351,6 +365,8 @@ export const SOSAutomaticSmsService = {
       unknownCount,
       requestedCount,
       previouslyAttemptedCount,
+      firstRequestAtMs,
+      lastSentConfirmedAtMs,
       errorReasons,
     };
   },

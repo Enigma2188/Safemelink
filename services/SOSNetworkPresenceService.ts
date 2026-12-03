@@ -70,6 +70,16 @@ const enqueueLifecycle = (operation: () => Promise<void>) => {
 };
 let publicationInFlight: { userId: string; promise: Promise<boolean> } | null = null;
 
+export function isUsableNetworkFix(location: Location.LocationObject, now = Date.now()) {
+  const { latitude, longitude, accuracy } = location.coords;
+  const age = now - location.timestamp;
+  return Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+    Number.isFinite(age) && age >= -120_000 && age <= 600_000 &&
+    typeof accuracy === 'number' && Number.isFinite(accuracy) &&
+    accuracy >= 0 && accuracy <= SOS_NETWORK_MAX_ACCURACY_METERS;
+}
+
 const publishLocation = async (
   location: Location.LocationObject,
   source: SOSNetworkPresenceSource,
@@ -79,15 +89,7 @@ const publishLocation = async (
   const current = () => !presenceStopped && generation === lifecycleGeneration;
   if (!current()) return false;
   const accuracy = location.coords.accuracy;
-  if (
-    !Number.isFinite(location.coords.latitude) || Math.abs(location.coords.latitude) > 90 ||
-    !Number.isFinite(location.coords.longitude) || Math.abs(location.coords.longitude) > 180 ||
-    !Number.isFinite(location.timestamp) || Date.now() - location.timestamp > 600_000 || Date.now() - location.timestamp < -120_000 ||
-    accuracy === null ||
-    !Number.isFinite(accuracy) ||
-    accuracy < 0 ||
-    accuracy > SOS_NETWORK_MAX_ACCURACY_METERS
-  ) {
+  if (accuracy === null || !isUsableNetworkFix(location)) {
     console.info('[SafeMeLink Rete SOS] Posizione ignorata.', {
       category: 'accuracy_insufficient',
       source,
@@ -189,18 +191,25 @@ export const SOSNetworkPresenceService = {
       }
 
       if (!current()) return;
+      const android = Platform.OS === 'android';
       if (await Location.hasStartedLocationUpdatesAsync(SOS_NETWORK_LOCATION_TASK)) {
-        return;
+        if (!android || !current()) return;
+        // An in-place APK update can retain the previously registered 100 m filter.
+        const existing = await TaskManager.getTaskOptionsAsync<Location.LocationTaskOptions | null>(
+          SOS_NETWORK_LOCATION_TASK,
+        );
+        if (existing?.distanceInterval === 0 && existing.deferredUpdatesDistance === 0 &&
+            existing.timeInterval === BACKGROUND_UPDATE_INTERVAL_MS && existing.deferredUpdatesInterval === 0) return;
       }
 
       if (!current()) return;
       await Location.startLocationUpdatesAsync(SOS_NETWORK_LOCATION_TASK, {
         accuracy: Location.Accuracy.Balanced,
         activityType: Location.ActivityType.Other,
-        distanceInterval: BACKGROUND_UPDATE_DISTANCE_METERS,
+        distanceInterval: android ? 0 : BACKGROUND_UPDATE_DISTANCE_METERS,
         timeInterval: BACKGROUND_UPDATE_INTERVAL_MS,
-        deferredUpdatesDistance: BACKGROUND_UPDATE_DISTANCE_METERS,
-        deferredUpdatesInterval: BACKGROUND_UPDATE_INTERVAL_MS,
+        deferredUpdatesDistance: android ? 0 : BACKGROUND_UPDATE_DISTANCE_METERS,
+        deferredUpdatesInterval: android ? 0 : BACKGROUND_UPDATE_INTERVAL_MS,
         pausesUpdatesAutomatically: true,
         showsBackgroundLocationIndicator: true,
         ...(Platform.OS === 'android'

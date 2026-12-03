@@ -23,6 +23,8 @@ export function automaticSmsFeedback(result: SOSAutomaticSmsResult): string | nu
       ? 'Esito SMS parziale: non tutti i destinatari hanno un invio confermato.' : null,
     result.requestedCount ? `Richieste SMS affidate al sistema: ${result.requestedCount}.` : null,
     result.sentCount ? `Invio SMS confermato da Android: ${result.sentCount}. La consegna ai destinatari non è verificata.` : null,
+    result.firstRequestAtMs ? `Prima richiesta SMS ad Android alle ${new Date(result.firstRequestAtMs).toLocaleTimeString('it-IT')}.` : null,
+    result.lastSentConfirmedAtMs ? `Ultima conferma di invio Android alle ${new Date(result.lastSentConfirmedAtMs).toLocaleTimeString('it-IT')}.` : null,
     result.failedCount ? `Invio SMS fallito per ${result.failedCount} contatti.` : null,
     result.skippedCount ? `Voci escluse dall’invio automatico: ${result.skippedCount} (numero non valido, duplicato o oltre il limite di destinatari).` : null,
     previous ? `Per ${previous} contatti esiste un tentativo precedente registrato: il suo esito non viene riconfermato e non viene ripetuto automaticamente.` : null,

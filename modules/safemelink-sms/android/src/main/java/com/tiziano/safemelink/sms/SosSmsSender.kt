@@ -27,9 +27,12 @@ internal object SosSmsSender {
 
   fun send(context: Context, phone: String, message: String, promise: Promise) {
     val attempt = UUID.randomUUID().toString()
+    var requestedAtMs: Double? = null
     fun result(status: String, reason: String, requested: Boolean) = mapOf(
       "attemptId" to attempt, "status" to status, "reason" to reason,
-      "requested" to requested, "delivery" to "not_verified"
+      "requested" to requested, "delivery" to "not_verified",
+      "requestedAtMs" to requestedAtMs,
+      "sentConfirmedAtMs" to if (status == "sent") System.currentTimeMillis().toDouble() else null
     )
     fun rejectBeforeSend(reason: String) { promise.resolve(result("failed", reason, false)) }
     if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
@@ -93,7 +96,11 @@ internal object SosSmsSender {
     }
     var handoffEntered = false
     try {
-      ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+      val filter = IntentFilter(action).apply {
+        addDataScheme("safemelink-sms")
+        addDataAuthority("sent", null)
+      }
+      ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
       registered = true
       for (index in parts.indices) {
         val intent = Intent(action).setPackage(context.packageName)
@@ -105,6 +112,7 @@ internal object SosSmsSender {
       }
       handler.postDelayed(timeout!!, SENT_TIMEOUT_MS)
       // Register every callback before handoff. Multipart success requires every part.
+      requestedAtMs = System.currentTimeMillis().toDouble()
       handoffEntered = true
       if (parts.size == 1) manager.sendTextMessage(phone, null, message, intents[0], null)
       else manager.sendMultipartTextMessage(phone, null, parts, intents, null)

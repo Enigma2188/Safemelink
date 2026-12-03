@@ -2646,6 +2646,12 @@ export default function HomeScreen() {
             <Image source={logoImage} style={styles.logo} resizeMode="contain" />
           </View>
 
+          <Link href={'/received-emergencies' as Href} asChild>
+            <Pressable accessibilityRole="button" style={styles.receivedSOSLink}>
+              <Text style={styles.manageContactsText}>SOS ricevuti</Text>
+            </Pressable>
+          </Link>
+
           {status === 'idle' ? <HomeQuickActions mode={interfaceMode} onPanel={openPanel} onNavigate={(route) => router.push(route as Href)} /> : null}
 
           <View style={styles.contactsSummary}>
@@ -2669,6 +2675,11 @@ export default function HomeScreen() {
                     ? 'ATTIVA'
                     : 'DISATTIVA'}
               </Text>
+              {sosNetwork.enabled || sosNetwork.message ? (
+                <Text accessibilityLiveRegion="polite" style={styles.summaryLabel}>
+                  {sosNetwork.message ?? 'Verifica della posizione per la Rete SOS…'}
+                </Text>
+              ) : null}
             </View>
             <Pressable
               accessibilityLabel={
@@ -3399,6 +3410,15 @@ const styles = StyleSheet.create({
     maxWidth: 380,
     width: '100%',
   },
+  receivedSOSLink: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    marginBottom: 12,
+    width: '100%',
+    borderRadius: 16,
+    backgroundColor: '#142640',
+  },
   contactsSummary: {
     alignItems: 'center',
     backgroundColor: 'rgba(12, 20, 48, 0.72)',
@@ -3429,6 +3449,8 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   networkSummaryCopy: {
+    flex: 1,
+    marginRight: 10,
     gap: 3,
   },
   networkSummaryValue: {
