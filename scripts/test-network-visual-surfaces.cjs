@@ -9,7 +9,7 @@ const user = 'synthetic-owner';
 const member = { membership_id: 'synthetic-member', nickname: 'Luce Serena', member_role: 'member', is_me: true };
 const network = { network_id: 'synthetic-network', network_name: 'Rete sintetica di verifica', member_count: 7, my_role: 'member' };
 const data = { network, members: [member], invitations: [], discoveryOptIn: false, discussions: [] };
-function harness(file, overrides, neighborhoodService) {
+function harness(file, overrides, neighborhoodService, networkService) {
   const states = [], refs = []; let stateIndex = 0, refIndex = 0, tree;
   const jsx = (type, props) => ({ type, props });
   const react = {
@@ -34,7 +34,7 @@ function harness(file, overrides, neighborhoodService) {
     '@/services/LocationService': { LocationPermissionError: class extends Error {}, LocationTimeoutError: class extends Error {}, LocationUnavailableError: class extends Error {} },
     '@/services/NetworkModels': { NETWORK_CATEGORIES: [], NETWORK_FEED_RADIUS_METERS: 2500, NETWORK_FEED_RADIUS_OPTIONS: [1000,2500,5000,10000], getNetworkCategoryLabel: value => value },
     '@/services/NetworkPilotConfig': { NETWORK_PILOT: { maxLoadedReports: 100 } },
-    '@/services/NetworkService': { NetworkService: refuse }, '@/services/NeighborhoodNetworkService': { NeighborhoodNetworkService: neighborhoodService ?? refuse },
+    '@/services/NetworkService': { NetworkService: networkService ?? refuse }, '@/services/NeighborhoodNetworkService': { NeighborhoodNetworkService: neighborhoodService ?? refuse },
   };
   const exports = {};
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
@@ -69,10 +69,15 @@ assert.ok(group.text().includes(network.network_name)); assert.match(group.text(
 assert.ok(group.text().includes('LS')); assert.ok(group.text().includes('Ancora nessuna discussione caricata'));
 assert.ok(group.text().includes('posizione precisa non viene mostrata'));
 assert.equal(group.button('INVITA UN VICINO'),null,'ordinary member must not acquire admin controls');
-group.button('Membri').props.onPress(); group.render(); assert.ok(group.text().includes(member.nickname));
+group.find(n => n.props?.accessibilityLabel === 'Apri elenco membri').props.onPress(); group.render(); assert.ok(group.text().includes(member.nickname));
 assert.equal(group.button('RIMUOVI'),null);
 group.button('Inviti').props.onPress(); group.render(); assert.ok(group.text().includes('Disponibile agli inviti'));
 group.button('Discussioni').props.onPress(); group.render(); assert.ok(group.text().includes('NUOVO ARGOMENTO'));
+group.button('NUOVO ARGOMENTO').props.onPress(); group.render();
+const titleInput = () => group.find(n => n.props?.accessibilityLabel === 'Titolo nuova discussione');
+titleInput().props.onChangeText('Proposta di quartiere'); group.render();
+group.button('Chiudi editor').props.onPress(); group.render(); assert.equal(titleInput(), null);
+group.button('NUOVO ARGOMENTO').props.onPress(); group.render(); assert.equal(titleInput().props.value, 'Proposta di quartiere');
 const empty = harness('screens/NeighborhoodNetworkScreen.tsx', { 0: { ...data, network: null, members: [] }, 1: false });
 assert.ok(!empty.text().includes(network.network_name)); assert.ok(!empty.text().includes('LS'));
 const v2 = fs.readFileSync('screens/NetworkV2Screen.native.tsx','utf8');
@@ -84,13 +89,14 @@ async function verifyThreadSwitch() {
   const waiting = new Map();
   const discussions = ['A', 'B'].map(title => ({ discussion_id: title, title, status: 'open',
     updated_at: '2026-12-01', message_count: 1, category: 'Aiuto' }));
+  discussions.push({ ...discussions[0], discussion_id: 'C', title: 'C', status: 'closed' });
   const snapshot = { ...data, discussions };
   const chat = harness('screens/NeighborhoodNetworkScreen.tsx', { 0: snapshot, 1: false }, {
     listMessages: id => new Promise((resolve, reject) => waiting.set(id, { resolve, reject })),
     load: async () => snapshot,
   });
   const switchTo = id => {
-    chat.find(n => n.type === 'Pressable' && n.props.accessibilityLabel === id).props.onPress();
+    chat.find(n => n.type === 'Pressable' && n.props.accessibilityLabel === `${id}, discussione aperta`).props.onPress();
     chat.render();
   };
   const input = () => chat.find(n => n.props?.accessibilityLabel === 'Nuovo messaggio');
@@ -112,7 +118,33 @@ async function verifyThreadSwitch() {
   assert.ok(chat.text().includes('Impossibile caricare i messaggi'));
   chat.button('RIPROVA').props.onPress(); reply('A', 'Recuperato A'); await flush();
   assert.ok(chat.text().includes('Recuperato A')); assert.equal(input().props.value, 'Bozza A');
+  chat.button('Chiuse').props.onPress(); chat.render();
+  assert.equal(input(), null); assert.equal(chat.find(n => n.props?.accessibilityLabel === 'A, discussione aperta'), null);
+  assert.ok(chat.find(n => n.props?.accessibilityLabel === 'C, discussione chiusa'));
+  chat.button('Aperte').props.onPress(); chat.render();
+  assert.equal(chat.find(n => n.props?.accessibilityLabel === 'C, discussione chiusa'), null);
+  switchTo('A'); assert.equal(input().props.value, 'Bozza A');
   switchTo('A'); assert.equal(input(), null);
   console.log('PASS thread isolation, drafts, delayed error, refresh and collapse on the actual neighborhood screen');
 }
-verifyThreadSwitch().catch(error => { console.error(error); process.exitCode = 1; });
+async function verifyRadiusChange() {
+  let completeFeed;
+  const eligible = { eligible: true, restrictionStatus: 'NONE' };
+  const page = new Promise(resolve => { completeFeed = resolve; });
+  const networkService = {
+    setFeedRadius: async radius => assert.equal(radius, 1000),
+    getFeedRadius: async () => 1000,
+    getMyNetworkOnboardingStatus: async () => eligible,
+    loadFeed: async radius => { assert.equal(radius, 1000); return page; },
+  };
+  const view = harness('screens/NetworkScreen.tsx', { 0: eligible, 1: [report], 2: user, 6: false }, undefined, networkService);
+  const flush = async () => { await new Promise(resolve => setImmediate(resolve)); view.render(); };
+  view.button('1 km').props.onPress(); await flush();
+  assert.equal(view.button('1 km').props.accessibilityState.selected, true);
+  assert.ok(!view.text().includes(report.description));
+  const nearer = { ...report, id: 'near', description: 'Nuova pagina nel raggio scelto' };
+  completeFeed({ reports: [nearer], nextCursor: null }); await flush();
+  assert.ok(view.text().includes(nearer.description)); assert.ok(!view.text().includes(report.description));
+  console.log('PASS radius change with delayed feed excludes records from the previous radius');
+}
+Promise.all([verifyThreadSwitch(), verifyRadiusChange()]).catch(error => { console.error(error); process.exitCode = 1; });

@@ -69,6 +69,10 @@ export function NeighborhoodNetworkScreen() {
 
   const [messagesStatus, setMessagesStatus] = useState<'loading' | 'ready' | 'error'>('ready');
 
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [threadFilter, setThreadFilter] = useState<'all' | 'open' | 'closed'>('all');
+  const visibleDiscussions = data.discussions.filter(thread => threadFilter === 'all' || thread.status === threadFilter);
+
   const clearDiscussion = useCallback(() => {
     selectedRef.current = null;
     messageRequest.current += 1;
@@ -153,6 +157,8 @@ export function NeighborhoodNetworkScreen() {
     setDiscussionTitle('');
     clearDiscussion();
     setDrafts({});
+    setComposerOpen(false);
+    setThreadFilter('all');
     setActiveTab('chat');
     presenceRefreshRef.current = null;
     return () => {
@@ -291,7 +297,7 @@ export function NeighborhoodNetworkScreen() {
     void runAction(
       () => NeighborhoodNetworkService.createDiscussion(data.network!.network_id, discussionTitle, discussionCategory),
       'Discussione creata.',
-      () => setDiscussionTitle(''),
+      () => { setDiscussionTitle(''); setComposerOpen(false); setThreadFilter('all'); },
     );
   };
 
@@ -373,8 +379,10 @@ export function NeighborhoodNetworkScreen() {
           keyboardShouldPersistTaps="handled"
           refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} tintColor="#45B7FF" />}>
           {!data.network && <View style={styles.hero}>
-            <View style={styles.heroTop}><View style={styles.badge}><Ionicons color="#79E4F5" name="people-outline" size={16} /><Text style={styles.badgeText}>RETE DI QUARTIERE</Text></View><Ionicons accessible={false} color="#79E4F5" name="home-outline" size={28} /></View>
-            <Text style={styles.title}>La tua rete di quartiere</Text>
+            <View style={styles.groupHeading}>
+              <View style={styles.groupSeal}><Ionicons accessible={false} color="#FFDEAE" name="business-outline" size={32} /></View>
+              <Text accessibilityRole="header" style={[styles.title, styles.groupCopy]}>La tua rete di quartiere</Text>
+            </View>
             <Text style={styles.subtitle}>Crea una rete con i vicini oppure apri un invito ricevuto.</Text>
             <View style={styles.privacyNote}><Ionicons color="#79E4F5" name="lock-closed-outline" size={18} /><Text style={styles.privacyText}>I nickname sono visibili ai membri. La posizione precisa non viene mostrata.</Text></View>
           </View>}
@@ -492,17 +500,19 @@ export function NeighborhoodNetworkScreen() {
           {data.network ? (
             <>
               <View style={styles.networkCard}>
-                <Ionicons accessible={false} color="#79E4F5" name="home-outline" size={26} />
-                <Text style={styles.networkName}>{data.network.network_name}</Text>
-                <Text style={styles.itemMeta}>
-                  {isAdmin ? 'Amministratore' : 'Membro'} · {data.network.member_count} membri
-                </Text>
-                {data.members.length ? <View style={styles.memberPreview}>
+                <View style={styles.groupHeading}>
+                  <View style={styles.groupSeal}><Ionicons accessible={false} color="#FFDEAE" name="business-outline" size={32} /></View>
+                  <View style={styles.groupCopy}>
+                    <Text accessibilityRole="header" style={styles.networkName}>{data.network.network_name}</Text>
+                    <Text style={styles.groupMeta}>{isAdmin ? 'Amministratore' : 'Membro'} · {data.network.member_count} membri</Text>
+                  </View>
+                </View>
+                {data.members.length ? <Pressable accessibilityRole="button" accessibilityLabel="Apri elenco membri" disabled={busy || loading} onPress={() => setActiveTab('members')} style={({ pressed }) => [styles.memberPreview, pressed && styles.pressed]}>
                   <View style={styles.memberInitials}>{data.members.slice(0, 5).map(member => <View accessible accessibilityLabel={`Membro ${member.nickname}`} key={member.membership_id} style={styles.avatar}><Text style={styles.avatarText}>{memberInitials(member.nickname)}</Text></View>)}</View>
-                  <Text style={styles.itemMeta}>Membri caricati della tua rete</Text>
-                </View> : <Text style={styles.itemMeta}>Nessun membro caricato. Apri Membri o aggiorna la rete.</Text>}
-                {isAdmin ? <PrimaryButton disabled={busy} label="INVITA UN VICINO" onPress={() => setActiveTab('invites')} /> : null}
-                <Text style={styles.privacyText}>I membri vedono il tuo nickname. La posizione precisa non viene mostrata.</Text>
+                  <Ionicons accessible={false} name="chevron-forward" color="#FFDEAE" size={19} />
+                </Pressable> : <Text style={styles.itemMeta}>Nessun membro caricato. Apri Membri o aggiorna la rete.</Text>}
+                {isAdmin ? <PrimaryButton disabled={busy} icon="person-add-outline" label="INVITA UN VICINO" onPress={() => setActiveTab('invites')} /> : null}
+                <Text style={styles.groupPrivacy}>I membri vedono il tuo nickname. La posizione precisa non viene mostrata.</Text>
               </View>
 
               <View accessibilityLabel="Sezioni Rete di quartiere" style={styles.tabs}>
@@ -569,7 +579,7 @@ export function NeighborhoodNetworkScreen() {
                     style={styles.input}
                     value={inviteCode}
                   />
-                  <PrimaryButton disabled={busy || inviteCode.trim().length === 0} label="INVIA INVITO" onPress={sendInvitation} />
+                  <PrimaryButton disabled={busy || inviteCode.trim().length === 0} icon="mail-outline" label="INVIA INVITO" onPress={sendInvitation} />
                   {sent.map((invitation) => (
                     <View key={invitation.invitation_id} style={styles.listItem}>
                       <View style={styles.listText}>
@@ -590,35 +600,59 @@ export function NeighborhoodNetworkScreen() {
               ) : null}
 
               {activeTab === 'chat' ? <Section title="Discussioni">
-                <Text style={styles.body}>Parla per argomenti con i membri della tua rete. Sono visibili solo nickname e messaggi, mai email, telefoni o coordinate.</Text>
-                <TextInput
-                  accessibilityLabel="Titolo nuova discussione"
-                  autoCapitalize="sentences"
-                  editable={!busy}
-                  maxLength={100}
-                  onChangeText={setDiscussionTitle}
-                  placeholder="Es. Illuminazione della strada"
-                  placeholderTextColor="#71809D"
-                  style={styles.input}
-                  value={discussionTitle}
-                />
-                <View style={styles.categoryRow}>
-                  {(['Sicurezza', 'Aiuto', 'Informazioni', 'Altro'] as const).map((category) => (
-                    <Pressable key={category} accessibilityRole="button" disabled={busy} onPress={() => setDiscussionCategory(category)} style={[styles.categoryChip, discussionCategory === category && styles.categoryChipActive]}>
-                      <Text style={[styles.categoryText, discussionCategory === category && styles.categoryTextActive]}>{category}</Text>
-                    </Pressable>
-                  ))}
-                </View>
-                <PrimaryButton disabled={busy || discussionTitle.trim().length < 3} label="NUOVO ARGOMENTO" onPress={createDiscussion} />
+                <Pressable accessibilityRole="button" accessibilityState={{ expanded: composerOpen, disabled: busy }} disabled={busy}
+                  onPress={() => setComposerOpen(open => !open)} style={({ pressed }) => [styles.newThread, pressed && styles.pressed]}>
+                  <Ionicons accessible={false} name={composerOpen ? 'close' : 'create-outline'} size={20} color="#352716" />
+                  <Text style={styles.newThreadText}>{composerOpen ? 'Chiudi editor' : 'NUOVO ARGOMENTO'}</Text>
+                </Pressable>
+                {composerOpen ? <View style={styles.composer}>
+                  <TextInput
+                    accessibilityLabel="Titolo nuova discussione"
+                    autoCapitalize="sentences"
+                    editable={!busy}
+                    maxLength={100}
+                    onChangeText={setDiscussionTitle}
+                    placeholder="Es. Illuminazione della strada"
+                    placeholderTextColor="#71809D"
+                    style={styles.input}
+                    value={discussionTitle}
+                  />
+                  <View style={styles.categoryRow}>
+                    {(['Sicurezza', 'Aiuto', 'Informazioni', 'Altro'] as const).map((category) => (
+                      <Pressable key={category} accessibilityRole="button" accessibilityState={{ selected: discussionCategory === category, disabled: busy }} disabled={busy} onPress={() => setDiscussionCategory(category)} style={[styles.categoryChip, discussionCategory === category && styles.categoryChipActive]}>
+                        <Text style={[styles.categoryText, discussionCategory === category && styles.categoryTextActive]}>{category}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  <PrimaryButton disabled={busy || discussionTitle.trim().length < 3} label="CREA DISCUSSIONE" onPress={createDiscussion} />
+                </View> : null}
+                {data.discussions.length > 0 && <View style={styles.categoryRow}>
+                  {([{ key: 'all', label: 'Tutte' }, { key: 'open', label: 'Aperte' }, { key: 'closed', label: 'Chiuse' }] as const).map(item =>
+                    <Pressable key={item.key} accessibilityRole="button" disabled={busy}
+                      accessibilityState={{ selected: threadFilter === item.key, disabled: busy }}
+                      onPress={() => {
+                        setThreadFilter(item.key);
+                        if (item.key !== 'all' && !data.discussions.some(d => d.discussion_id === selectedDiscussionId && d.status === item.key)) clearDiscussion();
+                      }}
+                      style={({ pressed }) => [styles.categoryChip, threadFilter === item.key && styles.categoryChipActive, pressed && styles.pressed]}>
+                      <Text style={[styles.categoryText, threadFilter === item.key && styles.categoryTextActive]}>{item.label}</Text>
+                    </Pressable>)}
+                </View>}
+                {!loading && data.discussions.length > 0 && !visibleDiscussions.length &&
+                  <Text style={styles.itemMeta}>Nessuna discussione {threadFilter === 'closed' ? 'chiusa' : 'aperta'} tra quelle caricate.</Text>}
                 {!loading && data.discussions.length === 0 ? <View style={styles.emptyState}><Ionicons accessible={false} color="#79E4F5" name="chatbubbles-outline" size={30} /><Text style={styles.itemTitle}>Ancora nessuna discussione caricata</Text><Text style={styles.body}>Apri un argomento per iniziare il confronto con la tua rete. Puoi aggiornare la lista con Aggiorna.</Text></View> : null}
-                {data.discussions.map((discussion) => {
+                {visibleDiscussions.map((discussion) => {
                   const selected = discussion.discussion_id === selectedDiscussionId;
                   return (
                     <View key={discussion.discussion_id} style={[styles.discussionItem, selected && styles.discussionSelected]}>
-                      <Pressable accessibilityRole="button" accessibilityLabel={discussion.title} accessibilityState={{ expanded: selected }} onPress={() => openDiscussion(discussion)} style={styles.discussionHeader}>
+                      <Pressable accessibilityRole="button" accessibilityLabel={`${discussion.title}, discussione ${discussion.status === 'closed' ? 'chiusa' : 'aperta'}`} accessibilityState={{ expanded: selected }} onPress={() => openDiscussion(discussion)} style={({ pressed }) => [styles.discussionHeader, pressed && styles.pressed]}>
+                        <View style={[styles.threadIcon, discussion.status === 'closed' && styles.threadLocked]}>
+                          <Ionicons accessible={false} name={discussion.status === 'closed' ? 'lock-closed-outline' : 'chatbubble-ellipses-outline'}
+                            size={21} color={discussion.status === 'closed' ? '#D0D7DE' : '#FFDEAE'} />
+                        </View>
                         <View style={styles.listText}>
                           <Text style={styles.itemTitle}>{discussion.title}{discussion.is_general ? ' · Generale' : ''}</Text>
-                          <Text style={styles.itemMeta}>{discussion.category} · {discussion.message_count} messaggi · {new Date(discussion.updated_at).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</Text>
+                          <Text style={styles.itemMeta}>{discussion.status === 'closed' ? 'Chiusa' : 'Aperta'} · {discussion.category} · {discussion.message_count} {discussion.message_count === 1 ? 'messaggio' : 'messaggi'} · {new Date(discussion.updated_at).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}</Text>
                           {discussion.last_message ? <Text numberOfLines={2} style={styles.itemMeta}>{discussion.last_message}</Text> : null}
                         </View>
                         <Ionicons color="#7BCBFF" name={selected ? 'chevron-up' : 'chevron-forward'} size={20} />
@@ -638,7 +672,7 @@ export function NeighborhoodNetworkScreen() {
                           {discussion.status === 'open' ? (
                             <>
                               <TextInput accessibilityLabel="Nuovo messaggio" editable={!busy} maxLength={2000} multiline onChangeText={text => setDrafts(previous => ({ ...previous, [discussion.discussion_id]: text }))} placeholder="Messaggio" placeholderTextColor="#71809D" style={styles.input} value={messageDraft} />
-                              <PrimaryButton disabled={busy || !messageDraft.trim()} label="INVIA MESSAGGIO" onPress={() => void sendDiscussionMessage()} />
+                              <PrimaryButton disabled={busy || !messageDraft.trim()} icon="send-outline" label="INVIA MESSAGGIO" onPress={() => void sendDiscussionMessage()} />
                             </>
                           ) : <Text style={styles.hint}>Discussione chiusa.</Text>}
                           {discussion.can_close && discussion.status === 'open' ? <SmallButton disabled={busy} label="CHIUDI DISCUSSIONE" onPress={() => closeSelectedDiscussion(discussion)} /> : null}
@@ -675,8 +709,14 @@ function Section({ children, title }: { children: ReactNode; title: string }) {
   return <View style={styles.card}><Text style={styles.cardTitle}>{title}</Text>{children}</View>;
 }
 
-function PrimaryButton({ disabled, label, onPress }: { disabled: boolean; label: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={[styles.primaryButton, disabled && styles.disabled]}><Text style={styles.primaryText}>{label}</Text></Pressable>;
+function PrimaryButton({ disabled, icon, label, onPress }: { icon?: keyof typeof Ionicons.glyphMap; disabled: boolean; label: string; onPress: () => void }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} disabled={disabled} onPress={onPress}
+      style={({ pressed }) => [styles.primaryButton, disabled && styles.disabled, pressed && styles.pressed]}>
+      {icon && <Ionicons accessible={false} name={icon} size={19} color="#062337" />}
+      <Text style={styles.primaryText}>{label}</Text>
+    </Pressable>
+  );
 }
 
 function SmallButton({ accent, disabled, label, onPress }: { accent?: boolean; disabled: boolean; label: string; onPress: () => void }) {
@@ -692,10 +732,7 @@ const styles = StyleSheet.create({
   refreshButton: { minHeight: 48, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   refreshLabel: { color: '#A7F2FC', fontWeight: '700' },
   content: { padding: 16, paddingBottom: 64, gap: 18 },
-  hero: { gap: 14, padding: 22, borderRadius: 26, borderWidth: 1, borderColor: '#28748B', backgroundColor: '#0A2A45' },
-  heroTop: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 },
-  badge: { flexDirection: 'row', alignItems: 'center', gap: 7, borderRadius: 18, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: '#123E53' },
-  badgeText: { color: '#9AEEFA', fontSize: 10, letterSpacing: 1.2, fontWeight: '800' },
+  hero: { gap: 14, padding: 22, borderRadius: 26, borderWidth: 1, borderColor: '#795D46', backgroundColor: '#242A31' },
   privacyNote: { borderTopWidth: 1, borderTopColor: '#28516B', paddingTop: 14, flexDirection: 'row', gap: 9 },
   privacyText: { color: '#BBD4E5', fontSize: 13, lineHeight: 20, flex: 1 },
   title: { color: '#F4FAFF', fontSize: 28, lineHeight: 35, letterSpacing: -0.4, fontWeight: '800' },
@@ -704,15 +741,26 @@ const styles = StyleSheet.create({
   cardTitle: { color: '#F4FAFF', fontSize: 19, fontWeight: '800' },
   body: { color: '#D5E7F3', fontSize: 14, lineHeight: 22 },
   input: { minHeight: 50, borderRadius: 14, borderWidth: 1, borderColor: '#46748C', color: '#F4FAFF', paddingHorizontal: 14, backgroundColor: '#0A1F34' },
-  primaryButton: { minHeight: 50, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#79E4F5', paddingHorizontal: 16, paddingVertical: 12 },
-  primaryText: { color: '#062337', fontWeight: '800', letterSpacing: 0.4, textAlign: 'center' },
+  primaryButton: { minHeight: 50, flexDirection: 'row', gap: 8, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: '#79E4F5', paddingHorizontal: 16, paddingVertical: 12 },
+  primaryText: { flexShrink: 1, color: '#062337', fontWeight: '800', letterSpacing: 0.4, textAlign: 'center' },
   disabled: { opacity: 0.45 },
   messageCard: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#16374D', borderWidth: 1, borderColor: '#46748C', borderRadius: 16, padding: 15 },
   messageText: { color: '#E3F7FC', flex: 1, lineHeight: 22 },
-  networkCard: { borderRadius: 24, padding: 20, gap: 10, backgroundColor: '#10354C', borderColor: '#397F94', borderWidth: 1 },
+  networkCard: { borderRadius: 24, padding: 20, gap: 12, backgroundColor: '#2C2931', borderColor: '#886B52', borderWidth: 1 },
+  groupHeading: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, alignItems: 'center' },
+  groupSeal: { width: 58, height: 58, borderRadius: 20, backgroundColor: '#514032', borderColor: '#997551', borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  groupCopy: { flexGrow: 1, flexBasis: 140, gap: 3 },
+  groupPrivacy: { color: '#CFD7DF', fontSize: 13, lineHeight: 20 },
+  groupMeta: { color: '#EDD7BC', fontSize: 14 },
+  newThread: { alignSelf: 'flex-start', minHeight: 46, paddingHorizontal: 15, paddingVertical: 10, borderRadius: 14, gap: 8, flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFD294' },
+  newThreadText: { flexShrink: 1, fontWeight: '800', color: '#352716' },
+  composer: { gap: 10, paddingVertical: 8 },
+  threadIcon: { width: 38, height: 38, borderRadius: 13, backgroundColor: '#4C3D35', alignItems: 'center', justifyContent: 'center' },
+  threadLocked: { backgroundColor: '#2F4050' },
+  pressed: { opacity: 0.75 },
   networkName: { color: '#F4FAFF', fontSize: 23, lineHeight: 30, fontWeight: '800' },
   eyebrow: { color: '#79E4F5', fontSize: 10, fontWeight: '800', letterSpacing: 1.5 },
-  memberPreview: { gap: 7, marginVertical: 4 }, memberInitials: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  memberPreview: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 8, justifyContent: 'space-between', paddingVertical: 4 }, memberInitials: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, tab: { flexGrow: 1, minHeight: 64, padding: 12, gap: 6, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#28516B', backgroundColor: '#0B243D', borderRadius: 16 },
   tabSelected: { backgroundColor: '#79E4F5', borderColor: '#A7F2FC' }, tabText: { color: '#D5E7F3', fontSize: 12, fontWeight: '700' }, tabTextSelected: { color: '#062337' },
   emptyState: { gap: 10, padding: 18, borderWidth: 1, borderColor: '#28516B', borderStyle: 'dashed', borderRadius: 18, backgroundColor: '#0A1F34' },

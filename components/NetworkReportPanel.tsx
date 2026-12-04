@@ -1,3 +1,4 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useAuth } from '@/backend/auth/AuthProvider';
@@ -46,7 +47,7 @@ export function NetworkReportPanel({ report, ownerId, canPublish, canInteract, o
       await operation();
       if (current()) { setBody(''); setNotice(success); setRevision(v => v + 1); }
     } catch {
-      if (current()) { setDetail(null); setError('Operazione non confermata. Riapri il dettaglio dal feed aggiornato.'); }
+      if (current()) { setDetail(null); setError('Operazione non confermata. Ricarica il dettaglio per controllare lo stato.'); }
     } finally { writing.current = false; if (current()) setBusy(false); }
   };
   if (actor !== ownerId) return null;
@@ -54,7 +55,14 @@ export function NetworkReportPanel({ report, ownerId, canPublish, canInteract, o
     <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" accessibilityViewIsModal>
       <Pressable accessibilityRole="button" onPress={onClose} style={s.button}><Text style={s.buttonText}>CHIUDI DETTAGLIO</Text></Pressable>
       <Text accessibilityRole="header" style={s.title}>La segnalazione</Text>
-      {error ? <Text accessibilityRole="alert" style={s.notice}>{error}</Text> : !detail ? <Text style={s.text}>Verifica di accesso in corso…</Text> : <>
+      {error ? <View style={s.card}>
+        <Text accessibilityRole="alert" style={s.notice}>{error}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Ricarica dettaglio" onPress={() => setRevision(v => v + 1)}
+          style={({ pressed }) => [s.button, s.retry, pressed && s.disabled]}>
+          <Ionicons accessible={false} name="refresh-outline" size={18} color="#08213E" />
+          <Text style={s.buttonText}>RICARICA DETTAGLIO</Text>
+        </Pressable>
+      </View> : !detail ? <Text style={s.text}>Verifica di accesso in corso…</Text> : <>
         <Text style={s.kicker}>{getNetworkCategoryLabel(detail.category)} · {detail.status === 'ACTIVE' ? 'PRESENTE' : 'CONCLUSA'}</Text>
         <Text style={s.text}>{detail.description}</Text>
         <Text style={s.note}>Pubblicata il {new Date(detail.createdAt).toLocaleString('it-IT')} · {detail.authorNickname}</Text>
@@ -90,5 +98,6 @@ const s = StyleSheet.create({
   kicker: { color: '#8ADFFF', fontSize: 15, fontWeight: '700' }, note: { color: '#BDD2EE', fontSize: 14, lineHeight: 21 },
   notice: { color: '#FFE2A9', fontSize: 16, lineHeight: 23 }, card: { borderRadius: 18, borderWidth: 1, borderColor: '#346A99', padding: 16, gap: 12, backgroundColor: '#0C274A' },
   button: { minHeight: 48, justifyContent: 'center', padding: 14, backgroundColor: '#8ADFFF', borderRadius: 14 }, buttonText: { color: '#08213E', fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  retry: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   input: { minHeight: 90, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#69D5FF', color: '#FFF', fontSize: 16, textAlignVertical: 'top' }, disabled: { opacity: 0.45 },
 });

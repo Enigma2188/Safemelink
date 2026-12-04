@@ -66,6 +66,7 @@
       ],
       "./plugins/withVoiceProtectionForegroundService.cjs",
       "./plugins/withLocalSpeechRecognition.cjs",
+      "./plugins/withIndependentLocationTasks.cjs",
       "./plugins/withSOSChannelQueries.cjs",
       [
         "expo-speech-recognition",

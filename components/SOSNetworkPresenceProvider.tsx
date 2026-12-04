@@ -86,6 +86,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
     const previousUserId = previousUserIdRef.current;
     previousUserIdRef.current = userId;
     if (previousUserId && previousUserId !== userId) {
+      void SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
       void SOSNetworkLocationStorage.clear(previousUserId).catch(() => undefined);
     }
   }, [userId]);
@@ -127,8 +128,16 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
     setIsLoading(true);
     setStatus('loading');
-    void SOSNetworkPresenceRepository.getPreference()
-      .then((storedEnabled) => {
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let loadingPreference = false;
+    let needsRetry = false;
+    const loadPreference = async () => {
+      if (!isCurrent || generation !== generationRef.current || loadingPreference) return;
+      loadingPreference = true;
+      needsRetry = false;
+      if (retry !== null) clearTimeout(retry);
+      try {
+        const storedEnabled = await SOSNetworkPresenceRepository.getPreference();
         if (!isCurrent || generation !== generationRef.current) {
           return;
         }
@@ -138,21 +147,32 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
         console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PREFERENCE_LOADED', {
           enabled: storedEnabled,
         });
-      })
-      .catch((loadError: unknown) => {
+      } catch (loadError: unknown) {
         if (!isCurrent || generation !== generationRef.current) {
           return;
         }
         setStatus('error');
         setMessage(userMessageForError(loadError));
-      })
-      .finally(() => {
+        needsRetry = true;
+        if (AppState.currentState === 'active') {
+          retry = setTimeout(() => {
+            if (AppState.currentState === 'active') void loadPreference();
+          }, 30_000);
+        }
+      } finally {
+        loadingPreference = false;
         if (isCurrent && generation === generationRef.current) {
           setIsLoading(false);
         }
-      });
-
+      }
+    };
+    void loadPreference();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && needsRetry) void loadPreference();
+    });
     return () => {
+      if (retry !== null) clearTimeout(retry);
+      subscription.remove();
       isCurrent = false;
       generationRef.current += 1;
     };
@@ -275,7 +295,8 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
     if (shouldRun && appState === 'active') {
       void refreshPresence();
-    } else if (!shouldRun) {
+    } else if (expectedUserId && loadedUserId === expectedUserId && !enabled && !isOffline && !isInitializing) {
+      // Stop only for a confirmed OFF. Hydration and transient network loss are not opt-outs.
       clearRefresh();
       void SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
     }
@@ -285,7 +306,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
       clearRefresh();
       subscription.remove();
     };
-  }, [enabled, isOffline, loadedUserId, userId]);
+  }, [enabled, isInitializing, isOffline, loadedUserId, userId]);
 
   const setEnabled = useCallback(
     (nextEnabled: boolean) => {
@@ -313,6 +334,8 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
             await SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
             return;
           }
+          generationRef.current += 1;
+          setIsLoading(false);
           // The enabled-state effect owns both task startup and the first publication.
           setStatus('loading');
           setEnabledState(true);

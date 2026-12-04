@@ -3,13 +3,14 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { NETWORK_CATEGORIES, type NetworkFeedReport } from '@/services/NetworkModels';
 import { NETWORK_PILOT } from '@/services/NetworkPilotConfig';
-import { DEFAULT_NETWORK_FILTERS, filterNetworkReports, networkDistanceActivity, type NetworkFilters } from '@/services/NetworkTerritory';
+import { DEFAULT_NETWORK_FILTERS, NETWORK_DISTANCE_BANDS, filterNetworkReports, networkDistanceActivity, type NetworkFilters } from '@/services/NetworkTerritory';
 
 type Props = { reports: NetworkFeedReport[]; radiusLabel: string; radiusMeters: number; loading: boolean; renderReport: (report: NetworkFeedReport) => ReactNode };
 export function NetworkExplorer({ reports, radiusLabel, radiusMeters, loading, renderReport }: Props) {
   const [filters, setFilters] = useState(DEFAULT_NETWORK_FILTERS);
   const [view, setView] = useState<'territory' | 'feed'>('feed');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [nearestFirst, setNearestFirst] = useState(false);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { setNow(Date.now()); }, [reports]);
   useEffect(() => {
@@ -22,17 +23,31 @@ export function NetworkExplorer({ reports, radiusLabel, radiusMeters, loading, r
     const listener = AppState.addEventListener('change', state => { if (state === 'active') setNow(Date.now()); });
     return () => listener.remove();
   }, []);
+  useEffect(() => {
+    setFilters(current => {
+      const band = NETWORK_DISTANCE_BANDS.find(item => item.id === current.band);
+      return band && band.minimum > radiusMeters ? { ...current, band: null } : current;
+    });
+  }, [radiusMeters]);
   const filtered = useMemo(() => filterNetworkReports(reports, filters, now), [reports, filters, now]);
+  const ordered = useMemo(() => {
+    if (!nearestFirst) return filtered;
+    const distance = (report: NetworkFeedReport) => Number.isFinite(report.distanceBucketMeters) && report.distanceBucketMeters >= 0
+      ? report.distanceBucketMeters : Infinity;
+    return [...filtered].sort((a, b) => distance(a) - distance(b));
+  }, [filtered, nearestFirst]);
   const rings = useMemo(() => networkDistanceActivity(filterNetworkReports(reports, { ...filters, band: null }, now)), [reports, filters, now]);
   const change = <K extends keyof NetworkFilters>(key: K, value: NetworkFilters[K]) => setFilters(old => ({ ...old, [key]: value }));
   return <View style={s.root}>
     <View style={s.switcher}>
-      <Chip label="Segnalazioni" selected={view === 'feed'} onPress={() => setView('feed')} />
-      <Chip label="Territorio" selected={view === 'territory'} onPress={() => setView('territory')} />
+      <Chip icon="albums-outline" label="Segnalazioni" selected={view === 'feed'} onPress={() => setView('feed')} />
+      <Chip icon="compass-outline" label="Territorio" selected={view === 'territory'} onPress={() => setView('territory')} />
     </View>
     <View style={s.search}><Ionicons accessible={false} name="search" size={22} color="#A9E4FF" />
       <TextInput accessibilityLabel="Cerca nelle segnalazioni caricate" placeholder="Cerca nelle segnalazioni…" placeholderTextColor="#B6CDEB"
         value={filters.query} onChangeText={query => change('query', query)} style={s.input} maxLength={100} />
+      {filters.query.length > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Cancella ricerca" style={s.clear}
+        onPress={() => change('query', '')}><Ionicons name="close-circle" color="#B6CDEB" size={22} /></Pressable>}
     </View>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }}
       onPress={() => setFiltersOpen(open => !open)} style={s.filterBar}>
@@ -66,16 +81,26 @@ export function NetworkExplorer({ reports, radiusLabel, radiusMeters, loading, r
       </View>
     </> : null}
     {filters.band ? <Chip label="Rimuovi filtro distanza" selected onPress={() => change('band', null)} /> : null}
-    <Text accessibilityRole="header" style={s.title}>{filters.status === 'RESOLVED' ? 'Cronologia disponibile' : 'Segnalazioni disponibili'} · {filtered.length}</Text>
-    <Text style={s.hint}>Entro {radiusLabel} · Dalla più recente</Text>
+    {loading && !reports.length
+      ? <Text accessibilityLiveRegion="polite" style={s.title}>Caricamento segnalazioni…</Text>
+      : <Text accessibilityRole="header" style={s.title}>{filters.status === 'RESOLVED' ? 'Cronologia disponibile' : 'Segnalazioni disponibili'} · {filtered.length}</Text>}
+    <View style={s.orderRow}>
+      <Text style={s.hint}>Entro {radiusLabel}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={nearestFirst ? 'Ordina dalla più recente' : 'Ordina per distanza approssimativa'}
+        onPress={() => setNearestFirst(value => !value)} style={({ pressed }) => [s.orderButton, pressed && s.pressed]}>
+        <Ionicons accessible={false} name="swap-vertical" size={16} color="#A1F1E5" />
+        <Text style={s.orderLabel}>{nearestFirst ? 'Più vicine' : 'Più recenti'}</Text>
+      </Pressable>
+    </View>
     {!loading && !filtered.length ? <View style={s.panel}><Text style={s.body}>Nessuna segnalazione disponibile con questi filtri.</Text>
       <Text style={s.hint}>Non significa che la zona sia sicura. Prova un altro periodo o carica altre segnalazioni.</Text>
       <Chip label="AZZERA FILTRI" selected onPress={() => setFilters(DEFAULT_NETWORK_FILTERS)} /></View> : null}
-    {filtered.map(renderReport)}
+    {ordered.map(renderReport)}
   </View>;
 }
-function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={[s.chip, selected && s.chipSelected]}>
+function Chip({ label, icon, selected, onPress }: { icon?: keyof typeof Ionicons.glyphMap; label: string; selected: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityState={{ selected }} onPress={onPress} style={({ pressed }) => [s.chip, !!icon && s.segment, selected && s.chipSelected, pressed && s.pressed]}>
+    {icon && <Ionicons accessible={false} name={icon} color={selected ? '#08213E' : '#A9E4FF'} size={18} />}
     <Text style={[s.chipText, selected && s.chipSelectedText]}>{label}</Text></Pressable>;
 }
 const s = StyleSheet.create({
@@ -83,6 +108,12 @@ const s = StyleSheet.create({
   input: { flex: 1, minHeight: 52, color: '#F5FAFF', fontSize: 16, paddingVertical: 12 },
   title: { color: '#F5FAFF', fontSize: 20, fontWeight: '800', flexShrink: 1 }, body: { color: '#F5FAFF', fontSize: 16, lineHeight: 23 }, hint: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, switcher: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  segment: { flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 13 },
+  clear: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  orderRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
+  orderButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, gap: 7, borderRadius: 12, backgroundColor: '#143842' },
+  orderLabel: { color: '#B9F5EC', fontSize: 13, fontWeight: '700' },
+  pressed: { opacity: 0.75 },
   filterBar: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8 },
   filterLabel: { color: '#C6F2F9', fontWeight: '700' },
   chip: { borderWidth: 1, borderColor: '#5CABDB', borderRadius: 24, paddingVertical: 11, paddingHorizontal: 15, minHeight: 46, justifyContent: 'center', backgroundColor: '#102E56' },

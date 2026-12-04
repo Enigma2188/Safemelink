@@ -45,6 +45,14 @@ const reportIcons = {
   OTHER_SAFETY: 'shield-outline',
 } as const satisfies Record<NetworkReportCategory, keyof typeof Ionicons.glyphMap>;
 
+const categoryColors = {
+  SUSPICIOUS_ACTIVITY: { background: '#382E54', ink: '#DBC4FF' },
+  DISTURBANCE_OR_DANGER: { background: '#4C2936', ink: '#FFBCC6' },
+  UNSAFE_AREA: { background: '#263E59', ink: '#A8D9FF' },
+  URBAN_HAZARD: { background: '#4A3929', ink: '#FFD098' },
+  OTHER_SAFETY: { background: '#1C4246', ink: '#A5E8E3' },
+} as const satisfies Record<NetworkReportCategory, { background: string; ink: string }>;
+
 const friendlyError = (fallback: string) => (error: unknown) => {
   if (error instanceof LocationPermissionError) {
     return 'Autorizza SafeMeLink ad accedere alla posizione, poi riprova.';
@@ -70,7 +78,7 @@ const friendlyError = (fallback: string) => (error: unknown) => {
 };
 
 const formatRadius = (meters: number) => meters >= 1_000
-  ? `${(meters / 1_000).toFixed(1).replace('.0', '')} km`
+  ? `${(meters / 1_000).toFixed(1).replace('.0', '').replace('.', ',')} km`
   : `${meters} m`;
 
 export function NetworkScreen() {
@@ -136,9 +144,12 @@ export function NetworkScreen() {
       }
       const savedRadius = await NetworkService.getFeedRadius();
       if (!isCurrent(expectedUser, generation, request)) return;
-      setFeedRadius(savedRadius);
       const feed = await NetworkService.loadFeed(savedRadius);
-      if (isCurrent(expectedUser, generation, request)) { setReports(feed.reports); setNextCursor(feed.nextCursor); }
+      if (isCurrent(expectedUser, generation, request)) {
+        setFeedRadius(savedRadius);
+        setReports(feed.reports);
+        setNextCursor(feed.nextCursor);
+      }
     } catch (error) {
       if (isCurrent(expectedUser, generation, request)) {
         setReports([]); setNextCursor(null);
@@ -270,7 +281,12 @@ export function NetworkScreen() {
     void runAction(
       () => NetworkService.setFeedRadius(radiusMeters),
       `Raggio NETWORK aggiornato a ${formatRadius(radiusMeters)}.`,
-      () => setFeedRadius(radiusMeters),
+      () => {
+        setFeedRadius(radiusMeters);
+        setReports([]);
+        setNextCursor(null);
+        setLoading(true);
+      },
     );
   };
 
@@ -353,21 +369,17 @@ export function NetworkScreen() {
 
           {dataOwner === userId && onboarding?.eligible && onboarding.restrictionStatus !== 'FULL_NETWORK_BLOCKED' ? (
             <>
-              <View style={[styles.hero, styles.actionRow]}>
-                <View style={styles.sectionCopy}><Text style={styles.sectionTitle}>Vicino a te</Text></View>
-                <PrimaryButton
-                  disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'PUBLISH_BLOCKED'}
-                  label={composerOpen ? 'CHIUDI' : 'NUOVA SEGNALAZIONE'}
-                  onPress={() => {
-                    setPublishMessage(null);
-                    setComposerOpen((value) => !value);
-                  }}
-                  compact
-                />
-              </View>
-
-              <View style={styles.card}>
-                <View style={styles.radiusHeading}><Ionicons color="#79E4F5" name="locate-outline" size={20} /><Text style={styles.cardTitle}>Scegli il raggio</Text></View>
+              <View style={styles.hero}>
+                <View style={styles.actionRow}>
+                  <View style={styles.sectionCopy}>
+                    <Text accessibilityRole="header" style={styles.title}>Vicino a te</Text>
+                    <Text style={styles.radiusValue}>{formatRadius(feedRadius)}</Text>
+                  </View>
+                  <View accessible={false} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={styles.orbit}>
+                    <View style={styles.innerOrbit}><Ionicons color="#9BF4E0" name="compass-outline" size={40} /></View>
+                  </View>
+                </View>
+                <Text style={styles.cardTitle}>Scegli il raggio</Text>
                 <Text style={styles.hint}>Le segnalazioni mostrano il nickname e la zona approssimativa.</Text>
                 <View style={styles.chips}>{NETWORK_FEED_RADIUS_OPTIONS.map((radius) => (
                   <Pressable
@@ -380,6 +392,14 @@ export function NetworkScreen() {
                     <Text style={[styles.chipText, feedRadius === radius && styles.chipTextSelected]}>{formatRadius(radius)}</Text>
                   </Pressable>
                 ))}</View>
+                <PrimaryButton
+                  disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'PUBLISH_BLOCKED'}
+                  label={composerOpen ? 'CHIUDI' : 'NUOVA SEGNALAZIONE'}
+                  onPress={() => {
+                    setPublishMessage(null);
+                    setComposerOpen((value) => !value);
+                  }}
+                />
               </View>
 
               {publishMessage ? (
@@ -422,7 +442,7 @@ export function NetworkScreen() {
                 <View key={report.id} style={styles.card}>
                   <View style={styles.reportHeader}>
                     <View style={styles.categoryCopy}>
-                      <View style={styles.categoryIcon}><Ionicons accessible={false} color="#A7F2FC" name={reportIcons[report.category] ?? 'shield-outline'} size={19} /></View>
+                      <View style={[styles.categoryIcon, { backgroundColor: categoryColors[report.category]?.background }]}><Ionicons accessible={false} color={categoryColors[report.category]?.ink ?? '#A7F2FC'} name={reportIcons[report.category] ?? 'shield-outline'} size={19} /></View>
                       <Text style={styles.category}>{getNetworkCategoryLabel(report.category)}</Text>
                     </View>
                     <Text style={[styles.status, report.status !== 'ACTIVE' && styles.statusResolved]}>{report.status === 'ACTIVE' ? 'ATTIVA' : 'CONCLUSA'}</Text>
@@ -431,16 +451,16 @@ export function NetworkScreen() {
                   <Text style={styles.meta}>Zona approssimativa · {report.publicArea}</Text>
                   <Text style={styles.meta}>{new Date(report.createdAt).toLocaleString('it-IT')}</Text>
                   <Text style={styles.meta}>Segnalata da {report.authorNickname}</Text>
-                  <SecondaryButton disabled={busy || loading} label="DETTAGLI E AGGIORNAMENTI" onPress={() => setSelectedReport(report)} selected={false} />
+                  <SecondaryButton disabled={busy || loading} icon="reader-outline" label="DETTAGLI E AGGIORNAMENTI" onPress={() => setSelectedReport(report)} selected={false} />
                   {report.status === 'RESOLVED' ? <Text style={styles.body}>Segnalazione conclusa</Text> : null}
                   {report.status === 'ACTIVE' ? (
                     <View style={styles.reportActions}>
                       {report.isMine ? (
-                        <SecondaryButton disabled={busy} label="NON PIÙ PRESENTE" onPress={() => resolve(report.id)} selected={false} />
+                        <SecondaryButton disabled={busy} icon="remove-circle-outline" label="NON PIÙ PRESENTE" onPress={() => resolve(report.id)} selected={false} />
                       ) : (
                         <>
-                          <SecondaryButton disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'INTERACTIONS_BLOCKED'} label={`CONFERMA · ${report.confirmationCount}`} onPress={() => respond(report.id, 'CONFIRMED')} selected={report.myConfirmation === 'CONFIRMED'} />
-                          <SecondaryButton disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'INTERACTIONS_BLOCKED'} label="NON PIÙ PRESENTE" onPress={() => respond(report.id, 'NO_LONGER_PRESENT')} selected={report.myConfirmation === 'NO_LONGER_PRESENT'} />
+                          <SecondaryButton disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'INTERACTIONS_BLOCKED'} icon="checkmark-circle-outline" label={`CONFERMA · ${report.confirmationCount}`} onPress={() => respond(report.id, 'CONFIRMED')} selected={report.myConfirmation === 'CONFIRMED'} />
+                          <SecondaryButton disabled={busy || onboarding.restrictionStatus === 'READ_ONLY' || onboarding.restrictionStatus === 'INTERACTIONS_BLOCKED'} icon="remove-circle-outline" label="NON PIÙ PRESENTE" onPress={() => respond(report.id, 'NO_LONGER_PRESENT')} selected={report.myConfirmation === 'NO_LONGER_PRESENT'} />
                         </>
                       )}
                     </View>
@@ -468,8 +488,14 @@ function PrimaryButton({ compact = false, disabled, label, onPress }: { compact?
   return <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled} onPress={onPress} style={[styles.primaryButton, compact && styles.compactButton, disabled && styles.disabled]}>{label === 'NUOVA SEGNALAZIONE' ? <Ionicons accessible={false} color="#062337" name="add" size={22} /> : null}<Text style={styles.primaryText}>{label}</Text></Pressable>;
 }
 
-function SecondaryButton({ disabled, label, onPress, selected }: { disabled: boolean; label: string; onPress: () => void; selected: boolean }) {
-  return <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress} style={[styles.secondaryButton, selected && styles.secondarySelected, disabled && styles.disabled]}><Text style={styles.secondaryText}>{label}</Text></Pressable>;
+function SecondaryButton({ disabled, icon, label, onPress, selected }: { icon?: keyof typeof Ionicons.glyphMap; disabled: boolean; label: string; onPress: () => void; selected: boolean }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }} disabled={disabled}
+      onPress={onPress} style={({ pressed }) => [styles.secondaryButton, selected && styles.secondarySelected, (pressed || disabled) && styles.disabled]}>
+      {icon && <Ionicons accessible={false} name={icon} color="#A7F2FC" size={18} />}
+      <Text style={styles.secondaryText}>{label}</Text>
+    </Pressable>
+  );
 }
 
 const styles = StyleSheet.create({
@@ -477,15 +503,18 @@ const styles = StyleSheet.create({
   header: { minHeight: 76, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, backgroundColor: '#09264E', borderBottomWidth: 1, borderBottomColor: '#346A99' },
   iconButton: { width: 44, height: 48, alignItems: 'center', justifyContent: 'center' }, headerCopy: { flex: 1, paddingHorizontal: 8 }, headerTitle: { color: '#F5FAFF', fontSize: 19, fontWeight: '800', letterSpacing: 0.3 }, headerSubtitle: { color: '#BDD2EE', fontSize: 12, marginTop: 4 },
   content: { padding: 16, paddingBottom: 96, gap: 18 }, hero: { gap: 14, padding: 22, backgroundColor: '#0A2A45', borderRadius: 26, borderWidth: 1, borderColor: '#28748B' }, title: { color: '#F5FAFF', fontSize: 29, lineHeight: 36, fontWeight: '800', letterSpacing: -0.5 },
-  sectionCopy: { flexShrink: 1, gap: 5 }, radiusHeading: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  radiusValue: { color: '#A1F1E5', fontSize: 20, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  orbit: { width: 76, height: 76, borderRadius: 38, borderWidth: 1, borderColor: '#367176', backgroundColor: '#113F50', alignItems: 'center', justifyContent: 'center' },
+  innerOrbit: { width: 58, height: 58, borderRadius: 29, borderWidth: 1, borderColor: '#518889', alignItems: 'center', justifyContent: 'center' },
+  sectionCopy: { flexShrink: 1, gap: 5 },
   body: { color: '#DBE9FA', fontSize: 15, lineHeight: 23 }, card: { backgroundColor: '#0B243D', borderWidth: 1, borderColor: '#28516B', borderRadius: 22, padding: 18, gap: 12 }, emptyCard: { padding: 18, gap: 9 },
   cardTitle: { color: '#F5FAFF', fontSize: 18, fontWeight: '700' }, message: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 14, backgroundColor: '#DDEFFF' }, messageText: { flex: 1, color: '#122E50', lineHeight: 21 },
   requirement: { flexDirection: 'row', alignItems: 'center', gap: 9 }, requirementText: { color: '#F5FAFF', fontSize: 15 }, hint: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 },
-  actionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, sectionTitle: { color: '#F5FAFF', fontSize: 20, fontWeight: '700', flexShrink: 1 },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   primaryButton: { minHeight: 50, borderRadius: 16, backgroundColor: '#79E4F5', borderWidth: 1, borderColor: '#A7F2FC', flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, paddingVertical: 12 }, compactButton: { minHeight: 48, flexShrink: 1 }, primaryText: { color: '#062337', fontSize: 14, fontWeight: '800', textAlign: 'center', flexShrink: 1 }, disabled: { opacity: 0.45 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, chip: { minHeight: 44, justifyContent: 'center', borderWidth: 1, borderColor: '#5CABDB', borderRadius: 22, paddingHorizontal: 13, paddingVertical: 11 }, chipSelected: { backgroundColor: '#8ADFFF', borderColor: '#B7F0FF' }, chipText: { color: '#F5FAFF', fontSize: 13 }, chipTextSelected: { color: '#08213E', fontWeight: '700' },
   input: { minHeight: 112, borderWidth: 1, borderColor: '#69D5FF', borderRadius: 15, padding: 12, color: '#F5FAFF', backgroundColor: '#102E56', textAlignVertical: 'top', fontSize: 16 }, counter: { color: '#BDD2EE', textAlign: 'right', fontSize: 12 },
   shortInput: { minHeight: 50, borderWidth: 1, borderColor: '#69D5FF', borderRadius: 15, paddingHorizontal: 12, color: '#F5FAFF', backgroundColor: '#102E56', fontSize: 16 },
   reportHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10 }, categoryCopy: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 7 }, category: { flexShrink: 1, color: '#8ADFFF', fontWeight: '700', fontSize: 15 }, categoryIcon: { width: 34, height: 34, borderRadius: 10, backgroundColor: '#16475A', alignItems: 'center', justifyContent: 'center' }, status: { borderRadius: 10, backgroundColor: '#163B3B', paddingVertical: 5, paddingHorizontal: 8, color: '#A8F5C9', fontSize: 12, fontWeight: '800' }, statusResolved: { color: '#D5E1EA', backgroundColor: '#253D50' }, description: { color: '#F5FAFF', fontSize: 17, lineHeight: 25 }, meta: { color: '#BDD2EE', fontSize: 13, lineHeight: 19 }, reportActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 3 },
-  secondaryButton: { minHeight: 46, justifyContent: 'center', borderWidth: 1, borderColor: '#5CABDB', borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11 }, secondarySelected: { backgroundColor: '#23517C', borderColor: '#8ADFFF' }, secondaryText: { color: '#E1F6FF', fontSize: 12, fontWeight: '700' },
+  secondaryButton: { minHeight: 46, maxWidth: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderWidth: 1, borderColor: '#5CABDB', borderRadius: 14, paddingHorizontal: 13, paddingVertical: 11 }, secondarySelected: { backgroundColor: '#23517C', borderColor: '#8ADFFF' }, secondaryText: { flexShrink: 1, color: '#E1F6FF', fontSize: 12, fontWeight: '700' },
 });

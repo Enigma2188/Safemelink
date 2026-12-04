@@ -53,7 +53,28 @@ nodes(tree).find(n => n.props?.accessibilityState?.expanded === false).props.onP
 nodes(tree).find(n => n.props?.label === 'Concluse').props.onPress(); tree = explorer.render();
 assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 1);
 nodes(tree).find(n => n.type === 'Input').props.onChangeText('inesistente'); tree = explorer.render(); assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 0);
+nodes(tree).find(n => n.props?.accessibilityLabel === 'Cancella ricerca').props.onPress(); tree = explorer.render();
+assert.deepEqual(nodes(tree).filter(n => n.type === 'Report').map(n => n.props.id), ['D']);
+nodes(tree).find(n => n.type === 'Input').props.onChangeText('inesistente'); tree = explorer.render();
 nodes(tree).find(n => n.props?.label === 'AZZERA FILTRI').props.onPress(); tree = explorer.render(); assert.equal(nodes(tree).filter(n => n.type === 'Report').length, 4);
+const sortReports = [row('far', { distanceBucketMeters: 2000 }), row('missing', { distanceBucketMeters: NaN }),
+  row('near', { distanceBucketMeters: 500, createdAt: new Date(now - 2000).toISOString() }),
+  row('older-near', { distanceBucketMeters: 500, createdAt: new Date(now - 3000).toISOString() })];
+tree = explorer.render({ reports: sortReports });
+const reportIds = () => nodes(tree).filter(n => n.type === 'Report').map(n => n.props.id);
+assert.deepEqual(reportIds(), ['far', 'missing', 'near', 'older-near']);
+nodes(tree).find(n => n.props?.accessibilityLabel === 'Ordina per distanza approssimativa').props.onPress(); tree = explorer.render();
+assert.deepEqual(reportIds(), ['near', 'older-near', 'far', 'missing']);
+nodes(tree).find(n => n.props?.accessibilityLabel === 'Ordina dalla più recente').props.onPress(); tree = explorer.render();
+assert.deepEqual(reportIds(), ['far', 'missing', 'near', 'older-near']);
+nodes(tree).find(n => n.props?.label === 'Territorio').props.onPress(); tree = explorer.render();
+const wide = nodes(tree).find(n => n.props?.accessibilityLabel?.startsWith('5–10 km:'));
+wide.props.onPress(); tree = explorer.render();
+assert.ok(nodes(tree).some(n => n.props?.label === 'Rimuovi filtro distanza'));
+explorer.render({ radiusMeters: 1000, radiusLabel: '1 km', reports: [row('within')] });
+tree = explorer.render();
+assert.deepEqual(reportIds(), ['within']);
+assert.ok(!nodes(tree).some(n => n.props?.label === 'Rimuovi filtro distanza'));
 explorer.cleanup();
 console.log('PASS actual explorer component: status/search/reset controls filter real loaded records');
 assert.equal(Object.hasOwn(config.NETWORK_PILOT, 'bullyingEnabled'), false);
@@ -75,6 +96,20 @@ const dependencies = { 'react-native': native, '@/backend/auth/AuthProvider': { 
   assert.equal(nodes(tree).filter(n => n.type === 'Input').length, 0);
   assert.equal(nodes(tree).filter(n => n.type === 'Button').length, 1); native.background('background'); assert.equal(closed, 1);
   own.cleanup();
+  let reads = 0;
+  const readService = { getReport: async () => {
+    if (++reads === 1) throw Error('offline');
+    return { ...rows[0], updates: [] };
+  } };
+  const retryPanel = component('components/NetworkReportPanel.tsx', 'NetworkReportPanel', {
+    report: rows[0], ownerId: 'A', canPublish: false, canInteract: false, onClose() {},
+  }, { ...dependencies, '@/services/NetworkService': { NetworkService: readService } });
+  retryPanel.render(); await drain(); tree = retryPanel.render();
+  nodes(tree).find(n => n.props?.accessibilityLabel === 'Ricarica dettaglio').props.onPress();
+  retryPanel.render(); await drain(); tree = retryPanel.render();
+  assert.equal(reads, 2); assert.equal(writes, 0);
+  assert.ok(nodes(tree).some(n => n.props?.children === rows[0].description));
+  retryPanel.cleanup();
   const writer = component('components/NetworkReportPanel.tsx', 'NetworkReportPanel', { report: { ...rows[0], isMine: true }, ownerId: 'A', canPublish: true, canInteract: true, onClose() {} }, dependencies);
   writer.render(); await drain(); tree = writer.render();
   nodes(tree).find(n => n.type === 'Input').props.onChangeText('Aggiornamento sintetico'); tree = writer.render();
