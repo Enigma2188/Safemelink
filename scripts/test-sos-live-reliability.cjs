@@ -6,7 +6,7 @@ const ts = require('typescript');
 const drain = async () => { for (let i = 0; i < 100; i++) await Promise.resolve(); };
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function fixture(os = 'ios', version = 15) {
-  let now = 1_800_000_000_000, timerId = 0, stored = { sosId: 'remote', startedAt: 'synthetic' };
+  let now = 1_800_000_000_000, timerId = 0, stored = { sosId: 'remote', startedAt: new Date(now).toISOString() };
   const timers = new Map(), calls = [], listeners = [];
   const f = { calls, actor: 'A', background: false, permission: 'granted', starts: 0, watches: 0,
     status: { sos_id: 'remote', is_owner: true, sos_status: 'open' }, statusCalls: 0,
@@ -81,6 +81,127 @@ function fixture(os = 'ios', version = 15) {
   return f;
 }
 const tests = [
+  ['future native timestamps cannot suppress recovery or displace a valid batch fix', async () => {
+    const f = fixture('android', 34);
+    const origin = 1_800_000_000_000;
+    const fix = timestamp => ({ timestamp, coords: {latitude: 1, longitude: 2, accuracy: 10, speed: 2} });
+    await f.service.start('A', 'remote'); await drain();
+    const before = f.readStatus().lastFixAt;
+    assert.equal(await f.service.publishBackgroundLocation('A', 'remote', fix(origin + 3600000)), 'ignored');
+    assert.equal(f.readStatus().lastFixAt, before);
+    await f.tick(45000);
+    assert.equal(f.readStatus().lastFixAt, origin + 45000, 'one-shot recovery must still run');
+    await f.tick(10000);
+    await f.task({data: {locations: [fix(origin + 55000), fix(origin + 3600000)]}});
+    assert.equal(f.calls.at(-1).position.observedAt, new Date(origin + 55000).toISOString());
+    assert.equal(f.readStatus().lastFixAt, origin + 55000);
+  }],
+  ['future one-shot and foreground-only watch fixes cannot reach transport', async () => {
+    for (const [os, version] of [['android', 24], ['android', 34], ['ios', 15]]) {
+      const f = fixture(os, version);
+      const future = { timestamp: 1_800_003_600_000, coords: {latitude: 1, longitude: 2, accuracy: 10} };
+      f.permission = 'denied'; f.nativeFailure = true;
+      f.fix = {promise: Promise.resolve(future)};
+      await f.service.start('A', 'remote'); await drain();
+      assert.equal(f.calls.length, 0);
+      assert.equal(typeof f.watcher, 'function');
+      f.watcher(future); await drain();
+      assert.equal(f.calls.length, 0);
+      assert.equal(f.readStatus().lastFixAt, null);
+    }
+  }],
+  ['locked Android starts the permitted background task and upgrades on returning', async () => {
+    const f = fixture('android', 34);
+    f.appState.currentState = 'background';
+    await f.service.start('A', 'remote');
+    assert.equal(f.starts, 1); assert.equal(f.options.foregroundService, undefined);
+    assert.equal(f.readStatus().mode, 'background');
+    f.appState.currentState = 'active';
+    await f.foreground();
+    assert.equal(f.starts, 2); assert.ok(f.options.foregroundService);
+  }],
+  ['silent Android stream requests a real fix; a late recovery after stop is ignored', async () => {
+    const f = fixture('android', 33);
+    await f.service.start('A', 'remote'); await drain();
+    f.appState.currentState = 'background';
+    const first = Date.parse(f.calls[0].position.observedAt);
+    await f.tick(90000);
+    assert.equal(f.calls.length, 2);
+    assert.equal(Date.parse(f.calls[1].position.observedAt), first + 90000);
+    f.fix = deferred();
+    await f.tick(90000);
+    await f.service.stop('A');
+    f.fix.resolve({ timestamp: first + 180000, coords: {latitude: 1, longitude: 2, accuracy: 10} });
+    await drain(); await f.tick(180000); assert.equal(f.calls.length, 2);
+  }],
+  ['locked cold restore keeps the running native service when a new one could not start', async () => {
+    const f = fixture('android', 34);
+    f.background = true; f.permission = 'denied'; f.appState.currentState = 'background';
+    await f.service.restore('A', 'remote'); await drain();
+    assert.equal(f.watches, 0); assert.equal(f.starts, 0);
+    assert.equal(f.background, true); assert.equal(f.readStatus().mode, 'background');
+    await f.service.stop('A'); assert.equal(f.background, false);
+  }],
+  ['90-minute stationary SOS: fresh samples reach the viewer while JS recovery runs', async () => {
+    const f = fixture('android', 34);
+    await f.service.start('A', 'remote'); await drain();
+    f.appState.currentState = 'background';
+    const initial = f.calls[0].position;
+    const origin = Date.parse(initial.observedAt);
+    const viewer = f.openReceiver('viewer', id => {
+      const row = f.calls.at(-1).position;
+      return { sos_id: id, sos_status: 'open', latitude: row.latitude, longitude: row.longitude,
+        accuracy: row.accuracy, location_updated_at: row.observedAt };
+    });
+    await drain(); viewer.controller.openLiveMap();
+    let maxAge = 0;
+    for (let second = 5; second <= 90 * 60; second += 5) {
+      f.fix = { promise: Promise.resolve({ timestamp: origin + second * 1000,
+        coords: {latitude: initial.latitude, longitude: initial.longitude, accuracy: 10, speed: 0} }) };
+      await f.tick(5000);
+      assert.equal(viewer.latest.selection.position.latitude, initial.latitude);
+      const age = origin + second * 1000 - Date.parse(viewer.latest.selection.position.observedAt);
+      maxAge = Math.max(age, maxAge);
+    }
+    assert.ok(maxAge <= 50000, 'recovery cadence plus one viewer refresh');
+    assert.equal(f.calls.length, 121);
+    assert.equal(f.calls.at(-1).position.observedAt, new Date(origin + 90 * 60000).toISOString());
+  }],
+  ['90 minutes of native background batches across movement, outage and recovery without a sender JS timer', async () => {
+    const f = fixture('android', 34);
+    const origin = 1_800_000_000_000;
+    f.appState.currentState = 'background';
+    let connected = true;
+    let saved;
+    f.update = async () => {
+      if (!connected) throw new Error('test transport unavailable');
+      saved = f.calls.at(-1).position;
+      return 'updated';
+    };
+    const position = second => ({
+      timestamp: origin + second * 1000, coords: {latitude: 1 + second / 100000, longitude: 2, accuracy: 10, speed: 2},
+    });
+    const batch = second => f.task({data: {locations: [position(second)]}});
+    await batch(0);
+    const viewer = f.openReceiver('viewer', id => ({ sos_id: id, sos_status: 'accepted',
+      latitude: saved.latitude, longitude: saved.longitude, accuracy: saved.accuracy, location_updated_at: saved.observedAt }));
+    await drain(); viewer.controller.openLiveMap();
+    for (let second = 10; second <= 5400; second += 10) {
+      // Only receiver timers run. The sender is woken by each simulated native batch.
+      connected = second < 1800 || second >= 2100;
+      await f.tick(5000);
+      await f.tick(5000);
+      await batch(second);
+      await viewer.controller.refresh();
+      const lastReceived = viewer.latest.selection.position;
+      const expected = connected ? second : 1790;
+      assert.equal(lastReceived.observedAt, new Date(origin + expected * 1000).toISOString());
+      assert.equal(lastReceived.latitude, position(expected).coords.latitude);
+    }
+    assert.equal(f.starts, 0);
+    assert.equal(f.watches, 0);
+    assert.equal(f.readStatus(), null);
+  }],
   ['entry defines the headless GPS task before loading the router', async () => {
     const entry = fs.readFileSync(JSON.parse(fs.readFileSync('package.json', 'utf8')).main, 'utf8');
     const imports = [];
@@ -192,6 +313,8 @@ const tests = [
         assert.equal(receiver.latest.selection.position.observedAt, new Date(origin + second * 1000).toISOString());
       }
       const last = receiver.latest.selection.position;
+      // Neither the stream nor a one-shot recovery has a fresh observation.
+      f.fix = { promise: Promise.resolve({ timestamp: origin, coords: {latitude: 1, longitude: 2, accuracy: 10} }) };
       await f.tick(120_000);
       assert.equal(receiver.latest.selection.lastKnown, true);
       assert.equal(receiver.latest.selection.position.observedAt, last.observedAt);

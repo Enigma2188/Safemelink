@@ -965,7 +965,7 @@ check('Active SOS live location is owner-scoped, bounded and hidden after termin
   assert.match(sosDeliveryLiveMigration, /and \(access\.trusted or access\.nearby\)/);
   assert.match(sosDeliveryLiveMigration, /target\.status in \('open', 'accepted'\)/);
   assert.match(sosLiveLocationService, /SOS_LIVE_MOVING_INTERVAL_MS = 10_000/);
-  assert.match(sosLiveLocationService, /SOS_LIVE_STILL_INTERVAL_MS = 90_000/);
+  assert.match(sosLiveLocationService, /SOS_LIVE_STILL_INTERVAL_MS = 30_000/);
   assert.match(sosLiveLocationService, /SOS_LIVE_MOVING_SPEED_MPS = 1/);
   assert.match(sosLiveLocationService, /SOS_LIVE_MIN_DISTANCE_METERS = 12/);
   assert.match(sosLiveLocationService, /Location\.watchPositionAsync/);
@@ -1120,7 +1120,14 @@ check('Voice recognition has single continuous ownership and bounded restart', (
   assert.doesNotMatch(voiceProtectionScreen, /useSpeechRecognitionEvent|runVoiceTest|testTranscript/);
   assert.equal(
     (voiceProtectionLifecycle.match(/useSpeechRecognitionEvent\(/g) ?? []).length,
-    4,
+    5,
+    'count every listener call, including nonliteral or differently quoted calls',
+  );
+  assert.deepEqual(
+    [...voiceProtectionLifecycle.matchAll(/useSpeechRecognitionEvent\(\s*(['"])([^'"]+)\1/g)]
+      .map((match) => match[2]).sort(),
+    ['end', 'error', 'nomatch', 'result', 'start'],
+    'one listener per native event, including the R4 segment reset',
   );
   assert.match(voiceProtectionService, /TASK_MAX_SLEEP_MS = 60_000/);
   assert.match(voiceProtectionLifecycle, /MAX_CONSECUTIVE_FAILURES = 5/);

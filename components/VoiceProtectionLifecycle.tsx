@@ -50,12 +50,13 @@ export function VoiceProtectionLifecycle() {
   const recognitionAccountRef = useRef<string | null>(null);
   const recoveryVerifiedRef = useRef(false);
   const nativeDiagnosticsRef = useRef(new Set<string>());
+  const partialMatchAt = useRef<number | null>(null);
   if (!recognitionOwnerRef.current) recognitionOwnerRef.current = ++recognitionOwnerSequence;
   activeUserIdRef.current = userId;
   // The local Android config plugin tags events at native emission time.
   // Events from a previous recognizer (including already queued bridge events)
   // are never authority for the current owner/generation.
-  const isCurrentNativeEvent = (event: unknown, kind: 'start' | 'result' | 'error' | 'end') => {
+  const isCurrentNativeEvent = (event: unknown, kind: 'start' | 'result' | 'nomatch' | 'error' | 'end') => {
     const generation = (event as { safemelinkGeneration?: unknown } | null)?.safemelinkGeneration;
     const accepted = recognitionAccountRef.current === activeUserIdRef.current && typeof generation === 'string' &&
       generation === recognitionOwnerRef.current + ':' + recognitionGenerationRef.current;
@@ -86,6 +87,7 @@ export function VoiceProtectionLifecycle() {
 
   const stopRecognition = useCallback(() => {
     recognitionGenerationRef.current += 1;
+    partialMatchAt.current = null;
     nativeDiagnosticsRef.current.clear();
     clearRestartTimer();
     clearPostSOSRecoveryTimer();
@@ -304,6 +306,7 @@ export function VoiceProtectionLifecycle() {
     }
 
     if (VoiceProtectionRuntime.isMicrophoneReservedForLab?.()) return;
+    partialMatchAt.current = null;
     recognitionStartedRef.current = true;
     recognitionAccountRef.current = targetUserId;
     recognitionConfirmedRef.current = false;
@@ -320,8 +323,8 @@ export function VoiceProtectionLifecycle() {
         lang: 'it-IT',
         interimResults: true,
         maxAlternatives: 3,
-        continuous: true,
         contextualStrings: [storedSettings.passphrase],
+        continuous: true,
         requiresOnDeviceRecognition: true,
         // Private metadata consumed/removed by withLocalSpeechRecognition;
         // it is NOT forwarded to Android's RecognizerIntent extras.
@@ -399,29 +402,43 @@ export function VoiceProtectionLifecycle() {
     }
   });
 
+  useSpeechRecognitionEvent('nomatch', (event) => {
+    if (!isCurrentNativeEvent(event, 'nomatch')) return;
+    // Segmented recognition can finish an utterance without a result while
+    // keeping the session open. Do not confirm across that boundary.
+    partialMatchAt.current = null;
+  });
+
   useSpeechRecognitionEvent('result', (event) => {
     if (!isCurrentNativeEvent(event, 'result')) return;
     if (rejectMissingService()) return;
     if (
       !shouldListenRef.current ||
-      !recognitionConfirmedRef.current ||
-      !event.isFinal
+      !recognitionConfirmedRef.current
     ) {
       return;
     }
 
-    consecutiveFailuresRef.current = 0;
-
     const expected = passphraseRef.current;
-    const matches = event.results.some((result) => {
-      const recognized = normalizePassphrase(result.transcript ?? '');
-      return Boolean(
-        expected &&
-        recognized &&
-        (recognized === expected || ` ${recognized} `.includes(` ${expected} `)),
-      );
-    });
+    const containsPhrase = (transcript: string) => Boolean(expected &&
+      ` ${normalizePassphrase(transcript)} `.includes(` ${expected} `));
     const now = Date.now();
+    let matches: boolean;
+    if (event.isFinal) {
+      consecutiveFailuresRef.current = 0;
+      partialMatchAt.current = null;
+      matches = event.results.slice(0, 3).some(result => containsPhrase(result.transcript ?? ''));
+    } else {
+      // Music can delay the end of an utterance. Require the complete phrase
+      // in two consecutive primary hypotheses, both from this native session.
+      if (!containsPhrase(event.results[0]?.transcript ?? '')) {
+        partialMatchAt.current = null;
+        return;
+      }
+      const elapsed = partialMatchAt.current === null ? -1 : now - partialMatchAt.current;
+      if (elapsed < 0 || elapsed > 2000) partialMatchAt.current = now;
+      matches = elapsed >= 250 && elapsed <= 2000;
+    }
     if (
       matches &&
       !sosRequestedForSessionRef.current &&

@@ -19,6 +19,12 @@ import { parseTrustedContactToken, trustedContactUrl } from '@/services/TrustedC
 import { useAuth } from '@/backend/auth/AuthProvider';
 import { KeyboardSafeScrollView as ScrollView, KeyboardSafeTextInput as TextInput } from '@/components/KeyboardSafeForm';
 import { ContactsService, type TrustedContact } from '@/services/ContactsService';
+import {
+  MAX_TRUSTED_CONTACTS,
+  TRUSTED_CONTACT_LIMIT_HELP,
+  TRUSTED_CONTACT_LIMIT_MESSAGE,
+  TrustedContactLimitError,
+} from '@/services/TrustedContactLimit';
 import type { PreferredSosChannel } from '@/services/SafeMeLinkContact';
 import { awaitSmsAuthorization, smsAuthorizationMessage, smsDeviceMessage, smsPermissionHelp, smsDiagnosticSummary, SOSAutomaticSmsService, type SmsAuthorizationState } from '@/services/SOSAutomaticSmsService';
 import {
@@ -53,7 +59,12 @@ export function TrustedContactsScreen() {
   const [linkActionPending, setLinkActionPending] = useState(false);
   const [contactActionPending, setContactActionPending] = useState(false);
   const [isLoadingContacts, setIsLoadingContacts] = useState(false);
+  const [contactsLoaded, setContactsLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const limitReached = contacts.length >= MAX_TRUSTED_CONTACTS;
+  const additionsBlocked = !userId || isInitializing || isOffline || !contactsLoaded ||
+    isLoadingContacts || Boolean(loadError) || limitReached;
+  const formDisabled = contactActionPending || !userId || (!editingId && additionsBlocked);
   const [smsAuthorization, setSmsAuthorization] = useState<{ owner: string; state: SmsAuthorizationState } | null>(null);
   const [smsAuthorizationFeedback, setSmsAuthorizationFeedback] = useState('');
   const authorization = smsAuthorization?.owner === userId ? smsAuthorization.state : null;
@@ -98,6 +109,7 @@ export function TrustedContactsScreen() {
         }
 
         setContacts(cachedContacts);
+        setContactsLoaded(true);
         setLegacyContacts([]);
         setPublicCode(null);
         setRequests([]);
@@ -114,6 +126,7 @@ export function TrustedContactsScreen() {
       }
 
       setContacts(overview.contacts);
+      setContactsLoaded(true);
       setLegacyContacts(overview.legacyContacts);
       setPublicCode(overview.publicCode);
       setRequests(overview.requests);
@@ -164,6 +177,7 @@ export function TrustedContactsScreen() {
   useEffect(() => {
     loadGenerationRef.current += 1;
     setContacts([]);
+    setContactsLoaded(false);
     setLegacyContacts([]);
     setForm(emptyForm);
     setEditingId(null);
@@ -271,6 +285,11 @@ export function TrustedContactsScreen() {
       return;
     }
 
+    if (!editingId && additionsBlocked) {
+      if (limitReached) Alert.alert('Contatti fidati', TRUSTED_CONTACT_LIMIT_MESSAGE);
+      return;
+    }
+
     contactActionInFlightRef.current = true;
     const actionGeneration = contactActionGenerationRef.current + 1;
     contactActionGenerationRef.current = actionGeneration;
@@ -308,6 +327,7 @@ export function TrustedContactsScreen() {
           'Contatti fidati',
           error instanceof Error ? error.message : 'Salvataggio non completato. Riprova.',
         );
+        if (error instanceof TrustedContactLimitError) void loadContacts();
       }
     } finally {
       if (contactActionGenerationRef.current === actionGeneration) {
@@ -398,7 +418,7 @@ export function TrustedContactsScreen() {
 
   const importLegacyContact = async (contact: TrustedContact) => {
     const actionUserId = userId;
-    if (!actionUserId || contactActionInFlightRef.current) {
+    if (!actionUserId || contactActionInFlightRef.current || additionsBlocked) {
       return;
     }
 
@@ -420,6 +440,7 @@ export function TrustedContactsScreen() {
           'Importa contatto',
           error instanceof Error ? error.message : 'Non riesco a importare il contatto.',
         );
+        if (error instanceof TrustedContactLimitError) void loadContacts();
       }
     } finally {
       if (contactActionGenerationRef.current === actionGeneration) {
@@ -483,7 +504,7 @@ export function TrustedContactsScreen() {
   };
 
   const sendLinkRequest = async () => {
-    if (linkActionInFlightRef.current) {
+    if (linkActionInFlightRef.current || additionsBlocked) {
       return;
     }
 
@@ -533,6 +554,7 @@ export function TrustedContactsScreen() {
           'Collegamento SafeMeLink',
           error instanceof Error ? error.message : 'Impossibile inviare la richiesta.',
         );
+        if (error instanceof TrustedContactLimitError) void loadContacts();
       }
     } finally {
       if (linkActionGenerationRef.current === actionGeneration) {
@@ -549,7 +571,7 @@ export function TrustedContactsScreen() {
   };
 
   const respondToRequest = async (requestId: string, accept: boolean) => {
-    if (linkActionInFlightRef.current) {
+    if (linkActionInFlightRef.current || (accept && additionsBlocked)) {
       return;
     }
 
@@ -596,6 +618,7 @@ export function TrustedContactsScreen() {
           'Collegamento SafeMeLink',
           error instanceof Error ? error.message : 'Impossibile aggiornare la richiesta.',
         );
+        if (error instanceof TrustedContactLimitError) void loadContacts();
       }
     } finally {
       if (linkActionGenerationRef.current === actionGeneration) {
@@ -677,12 +700,27 @@ export function TrustedContactsScreen() {
       keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
       keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
-        <Text style={styles.title}>Contatti fidati</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          Contatti fidati · {contactsLoaded ? contacts.length : '—'}/{MAX_TRUSTED_CONTACTS}
+        </Text>
         <Text style={styles.subtitle}>
           La tua cerchia personale, separata dalla rete generale SafeMeLink.
         </Text>
+        {isOffline ? <Text style={styles.sectionHelp}>
+          Stai visualizzando i contatti salvati sul dispositivo. Collegati per aggiungere una persona.
+        </Text> : null}
       </View>
-      <ContactPickerButton key={userId ?? 'signed-out'} disabled={!userId || contactActionPending}
+      {contactsLoaded && limitReached ? (
+        <View style={styles.section}>
+          <Text accessibilityLiveRegion="polite" style={styles.sectionTitle}>
+            {contacts.length === MAX_TRUSTED_CONTACTS
+              ? `Hai aggiunto tutti e ${MAX_TRUSTED_CONTACTS} i contatti fidati disponibili.`
+              : `Hai già ${contacts.length} contatti fidati. Il limite per nuove aggiunte è ${MAX_TRUSTED_CONTACTS}.`}
+          </Text>
+          <Text style={styles.sectionHelp}>{TRUSTED_CONTACT_LIMIT_HELP}</Text>
+        </View>
+      ) : null}
+      <ContactPickerButton key={userId ?? 'signed-out'} disabled={formDisabled}
         onPick={(name, phone) => setForm((current) => ({ ...current, name, phone }))} />
       {Platform.OS === 'android' && contacts.length > 0 && !smsReady ? (
         <View style={styles.section}>
@@ -706,7 +744,7 @@ export function TrustedContactsScreen() {
           sincronizzato per il canale SMS, ma non collega un account SafeMeLink.
         </Text>
         <TextInput
-          editable={!contactActionPending}
+          editable={!formDisabled}
           style={styles.input}
           placeholder="Nome"
           placeholderTextColor="#687076"
@@ -715,7 +753,7 @@ export function TrustedContactsScreen() {
         />
         <Text style={styles.channelLabel}>Canale locale: SMS</Text>
         <TextInput
-          editable={!contactActionPending}
+          editable={!formDisabled}
           style={styles.input}
           placeholder="Numero internazionale (es. +39...)"
           placeholderTextColor="#687076"
@@ -724,8 +762,10 @@ export function TrustedContactsScreen() {
           onChangeText={(phone) => setForm((current) => ({ ...current, phone }))}
         />
         <Pressable
-          disabled={contactActionPending}
-          style={[styles.primaryButton, contactActionPending && styles.disabledButton]}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: formDisabled }}
+          disabled={formDisabled}
+          style={[styles.primaryButton, formDisabled && styles.disabledButton]}
           onPress={saveContact}>
           <Text style={styles.primaryButtonText}>
             {editingId ? 'Salva modifiche' : 'Aggiungi contatto'}
@@ -778,7 +818,7 @@ export function TrustedContactsScreen() {
           <TextInput
             autoCapitalize="characters"
             autoCorrect={false}
-            editable={!linkActionPending}
+            editable={!linkActionPending && !additionsBlocked}
             maxLength={12}
             onChangeText={setLinkCode}
             placeholder="SML-XXXXXXXX"
@@ -787,9 +827,11 @@ export function TrustedContactsScreen() {
             value={linkCode}
           />
           <Pressable
-            disabled={linkActionPending}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: linkActionPending || additionsBlocked }}
+            disabled={linkActionPending || additionsBlocked}
             onPress={() => void sendLinkRequest()}
-            style={[styles.primaryButton, linkActionPending && styles.disabledButton]}>
+            style={[styles.primaryButton, (linkActionPending || additionsBlocked) && styles.disabledButton]}>
             <Text style={styles.primaryButtonText}>Invia richiesta</Text>
           </Pressable>
         </View>
@@ -806,9 +848,11 @@ export function TrustedContactsScreen() {
                 <Text style={styles.contactName}>{request.display_name}</Text>
                 <View style={styles.actions}>
                   <Pressable
-                    disabled={linkActionPending}
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: linkActionPending || additionsBlocked }}
+                    disabled={linkActionPending || additionsBlocked}
                     onPress={() => void respondToRequest(request.request_id, true)}
-                    style={styles.smallButton}>
+                    style={[styles.smallButton, (linkActionPending || additionsBlocked) && styles.disabledButton]}>
                     <Text style={styles.smallButtonText}>Accetta</Text>
                   </Pressable>
                   <Pressable
@@ -951,9 +995,11 @@ export function TrustedContactsScreen() {
               </View>
               <View style={styles.actions}>
                 <Pressable
-                  disabled={contactActionPending}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: contactActionPending || additionsBlocked }}
+                  disabled={contactActionPending || additionsBlocked}
                   onPress={() => void importLegacyContact(contact)}
-                  style={styles.smallButton}>
+                  style={[styles.smallButton, (contactActionPending || additionsBlocked) && styles.disabledButton]}>
                   <Text style={styles.smallButtonText}>Importa</Text>
                 </Pressable>
                 <Pressable

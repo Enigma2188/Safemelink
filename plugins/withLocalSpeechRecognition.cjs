@@ -62,16 +62,71 @@ function patchLocalRecognizer(source) {
       callbacks.map(([name, signature, args]) => `        override fun ${name}(${signature}) {\n            if (listenerEpoch.get() == epoch) this@ExpoSpeechService.${name}(${args})\n        }`).join('\n') + '\n    }\n\n    ';
     replaceOnce('private fun teardownAndEnd(state:', listener + 'private fun teardownAndEnd(state:');
   }
-  return updated;
+  updated = replaceNativeSource(updated,
+    '        val partialResultsList = getResults(partialResults)',
+    `        val partialResultsList = getResults(partialResults)
+        // SafeMeLink: retain empty updates and the original primary hypothesis.
+        // Filtering would hide a reset or promote an alternative to first place.
+        if (options.androidIntentOptions?.containsKey("safemelinkGeneration") == true) {
+            sendEvent("result", mapOf("results" to partialResultsList, "isFinal" to false))
+            return
+        }`);
+  return replaceNativeSource(updated,
+    'ExpoAudioRecorder(reactContext, null)',
+    'ExpoAudioRecorder(reactContext, null, options.androidIntentOptions?.containsKey("safemelinkGeneration") == true)');
+}
+
+// The upstream Android 13+ continuous recognizer owns the AudioRecord. Attach
+// the optional hardware effect to that session, leaving other recordings alone.
+function replaceNativeSource(source, original, replacement) {
+  if (source.includes(replacement)) return source;
+  if (source.split(original).length !== 2) throw new Error('Review Android speech recorder before building.');
+  return source.replace(original, replacement);
+}
+
+function patchSpeechRecorder(source) {
+  const patches = [
+    ['import android.media.AudioRecord', 'import android.media.AudioRecord\nimport android.media.audiofx.NoiseSuppressor'],
+    ['    private val outputFilePath: String?,', '    private val outputFilePath: String?,\n    private val suppressNoise: Boolean = false,'],
+    ['    private var audioRecorder: AudioRecord? = null', '    private var audioRecorder: AudioRecord? = null\n    private var noiseSuppressor: NoiseSuppressor? = null'],
+    ['            this.startRecording()', `            this.startRecording()
+            if (suppressNoise) {
+                try {
+                    if (NoiseSuppressor.isAvailable()) {
+                        noiseSuppressor = NoiseSuppressor.create(audioSessionId)
+                        noiseSuppressor?.setEnabled(true)
+                    }
+                } catch (_: RuntimeException) {
+                    // Optional device effect. Keep delivering unfiltered PCM.
+                }
+            }`],
+    ['        audioRecorder?.stop()', `        try {
+            noiseSuppressor?.release()
+        } catch (_: RuntimeException) {
+            // Continue releasing the microphone if the effect is already dead.
+        } finally {
+            noiseSuppressor = null
+        }
+        audioRecorder?.stop()`],
+  ];
+  return patches.reduce((result, [original, replacement]) =>
+    replaceNativeSource(result, original, replacement), source);
 }
 module.exports = function withLocalSpeechRecognition(config) {
   return withDangerousMod(config, ['android', async (mod) => {
     const packagePath = require.resolve('expo-speech-recognition/package.json', { paths: [mod.modRequest.projectRoot] });
     const file = path.join(path.dirname(packagePath), 'android/src/main/java/expo/modules/speechrecognition/ExpoSpeechService.kt');
+    const recorderFile = path.join(path.dirname(file), 'ExpoAudioRecorder.kt');
     const source = fs.readFileSync(file, 'utf8');
+    const recorderSource = fs.readFileSync(recorderFile, 'utf8');
+    // Validate both transformations before writing: the service calls the new
+    // recorder constructor, so updating only the service would break compilation.
     const updated = patchLocalRecognizer(source);
+    const updatedRecorder = patchSpeechRecorder(recorderSource);
+    if (updatedRecorder !== recorderSource) fs.writeFileSync(recorderFile, updatedRecorder);
     if (updated !== source) fs.writeFileSync(file, updated);
     return mod;
   }]);
 };
 module.exports.patchLocalRecognizer = patchLocalRecognizer;
+module.exports.patchSpeechRecorder = patchSpeechRecorder;

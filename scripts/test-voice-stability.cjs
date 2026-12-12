@@ -61,6 +61,26 @@ async function saveAfterUnmount({ enabled = false, stopConfirmed = true } = {}) 
   assert.equal(notices, 1, 'persisted change must notify lifecycle even after screen unmount');
 }
 const cases = [
+  ['noise: exact phrase survives as a final alternative', async () => {
+    const f = await boot();
+    try {
+      f.events.result(final('test phrases')); assert.equal(f.requests, 0);
+      f.events.result({ isFinal: true, results: [{ transcript: 'musica' }, { transcript: 'ora test phrase' }] });
+      assert.equal(f.requests, 1);
+    } finally { f.unmount(); await f.advance(300); }
+  }],
+  ['continuous background sound: corroborated top partial without waiting for silence', async () => {
+    const f = await boot();
+    const partial = transcript => f.events.result({ isFinal: false, results: [{ transcript }] });
+    try {
+      partial('test phrase'); await f.advance(300); partial('altra frase');
+      partial('test phrase'); await f.advance(2200); partial('test phrase');
+      assert.equal(f.requests, 0);
+      await f.advance(300); partial('ora test phrase per favore');
+      assert.equal(f.requests, 1, 'partial confirmation must trigger before the final result');
+      f.events.result(final('test phrase')); assert.equal(f.requests, 1);
+    } finally { f.unmount(); await f.advance(300); }
+  }],
   ['native session patch is guarded, private, idempotent and fail-closed', async () => {
     const { patchLocalRecognizer } = require('../plugins/withLocalSpeechRecognition.cjs');
     const path = require('node:path');
@@ -76,6 +96,17 @@ const cases = [
     assert.ok(patched.includes('mapOf("safemelinkGeneration" to eventGeneration)'));
     assert.throws(() => patchLocalRecognizer(source.replace('speech?.setRecognitionListener(this)', 'changedAPI()')));
     assert.equal(fs.readFileSync(path.join(root, 'android/src/main/java/expo/modules/speechrecognition/ExpoSpeechService.kt'), 'utf8'), source);
+  }],
+  ['continuous Android recorder attaches and releases optional noise suppression', async () => {
+    const { patchSpeechRecorder } = require('../plugins/withLocalSpeechRecognition.cjs');
+    const path = require('node:path');
+    const root = path.dirname(require.resolve('expo-speech-recognition/package.json'));
+    const source = fs.readFileSync(path.join(root, 'android/src/main/java/expo/modules/speechrecognition/ExpoAudioRecorder.kt'), 'utf8');
+    const patched = patchSpeechRecorder(source);
+    assert.equal(patched, patchSpeechRecorder(patched));
+    assert.ok(patched.includes('NoiseSuppressor.create(audioSessionId)'));
+    assert.ok(patched.includes('noiseSuppressor?.release()'));
+    assert.throws(() => patchSpeechRecorder(source.replace('this.startRecording()', '// upstream changed')));
   }],
   ['second voice SOS after real close inside old cooldown', async () => {
     const f = await boot();
