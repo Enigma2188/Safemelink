@@ -31,7 +31,7 @@ async function nearby() {
 async function verifyPresenceOptionsAndBatch(platform) {
  const taskName = 'SAFEMELINK_SOS_NETWORK_LOCATION';
  let existing = { distanceInterval: 100, deferredUpdatesDistance: 100, timeInterval: 600_000, deferredUpdatesInterval: 600_000 };
- let starts = 0;
+ let starts = 0, fixes = 0, age = 0;
  const publications = [];
  const permission = async () => ({ status: 'granted' });
  const session = { user: { id: 'alice' }, expires_at: Date.now() / 1000 + 300 };
@@ -40,22 +40,29 @@ async function verifyPresenceOptionsAndBatch(platform) {
   'expo-notifications': {},
   'expo-task-manager': { isAvailableAsync: async () => true, getTaskOptionsAsync: async () => existing },
   'expo-location': {
-   Accuracy: { Balanced: 3 }, ActivityType: { Other: 0 },
+   hasServicesEnabledAsync: async () => true,
+   getCurrentPositionAsync: async () => { fixes++; return fix(Date.now(), 12); },
+   Accuracy: { Balanced: 3, High: 6 }, ActivityType: { Other: 0 },
    getForegroundPermissionsAsync: permission, getBackgroundPermissionsAsync: permission,
    hasStartedLocationUpdatesAsync: async () => existing !== null,
    startLocationUpdatesAsync: async (name, options) => { assert.equal(name, taskName); starts++; existing = options; },
   },
   '@/services/SOSSessionTimeout': { getSOSSessionWithTimeout: async () => session },
-  '@/backend/repositories/SOSNetworkPresenceRepository': { SOSNetworkPresenceRepository: { updatePresence: async (value) => publications.push(value) } },
-  '@/storage/SOSNetworkLocationStorage': { SOSNetworkLocationStorage: { save: async () => {} } },
+  '@/backend/repositories/SOSNetworkPresenceRepository': { SOSNetworkPresenceRepository: { getPreference: async () => true, updatePresence: async (value) => publications.push(value) } },
+  '@/storage/SOSNetworkLocationStorage': { SOSNetworkLocationStorage: { get: async () => ({observedAt: new Date(Date.now() - age).toISOString()}), save: async () => {} } },
  });
  const api = service.SOSNetworkPresenceService;
  await api.startBackgroundUpdates();
  await api.startBackgroundUpdates();
  assert.equal(starts, platform === 'android' ? 1 : 0, 'upgrade an old Android task only once');
+ await api.startBackgroundUpdates('alice');
+ assert.equal(starts, platform === 'android' ? 1 : 0);
+ age = 16 * 60_000;
+ await api.startBackgroundUpdates('alice');
+ assert.equal(starts, platform === 'android' ? 2 : 0, 'renew stale Android registration on return');
  existing = null;
  await api.startBackgroundUpdates();
- assert.equal(existing.timeInterval, 600_000);
+ assert.equal(existing.timeInterval, platform === 'android' ? 300_000 : 600_000);
  assert.equal(existing.distanceInterval, platform === 'android' ? 0 : 100);
  assert.equal(existing.deferredUpdatesDistance, platform === 'android' ? 0 : 100);
  assert.equal(existing.deferredUpdatesInterval, platform === 'android' ? 0 : 600_000);
@@ -73,7 +80,13 @@ async function verifyPresenceOptionsAndBatch(platform) {
  assert.equal(publications.length, 1);
  assert.equal(publications[0].observedAt, new Date(good.timestamp).toISOString());
  await task({ data: { locations: invalid } });
- assert.equal(publications.length, 1, 'no invented fix when all samples are unsuitable');
+ await task({ data: { locations: invalid } });
+ assert.equal(fixes, platform === 'android' ? 1 : 0, 'bounded recovery only on Android');
+ assert.equal(publications.length, 1 + fixes);
+ if (fixes) {
+  assert.equal(publications[1].accuracy, 12);
+  assert.equal(publications[1].source, 'background');
+ }
 }
 async function neighborhood(holdLocation) {
  let gpsRelease,rpcRelease,holdGPS=holdLocation,holdRPC=!holdLocation,pref=false,published=0;const calls=[];

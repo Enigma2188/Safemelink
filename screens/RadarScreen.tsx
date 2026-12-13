@@ -12,7 +12,7 @@ import {
 const statusCopy: Record<SOSNetworkAvailabilityStatus, string> = {
   loading: 'Verifica della partecipazione in corso…',
   position_unconfirmed: 'Posizione per la Rete SOS da verificare.',
-  off: 'Non hai ancora aderito alla Rete SafeMeLink.',
+  off: 'Disponibilità per i vicini disattivata.',
   available: 'La tua partecipazione alla rete è attiva.',
   foreground_permission_required:
     'Autorizza la posizione per renderti disponibile alle emergenze nelle vicinanze.',
@@ -47,12 +47,12 @@ export function RadarScreen() {
 
   const leaveNetwork = () => {
     Alert.alert(
-      'Lasciare la Rete SafeMeLink?',
-      'Non risulterai più disponibile per ricevere richieste SOS dalle persone nelle vicinanze.',
+      'Attivare Non disturbare?',
+      'Fino alla riattivazione sospendi la posizione di rete e i nuovi avvisi dei vicini. Puoi ancora inviare SOS e ricevere quelli dei contatti fidati.',
       [
         { text: 'Resta nella rete', style: 'cancel' },
         {
-          text: 'Lascia la rete',
+          text: 'Sospendi',
           style: 'destructive',
           onPress: () => {
             void network.setEnabled(false).catch((error: unknown) => {
@@ -149,24 +149,23 @@ export function RadarScreen() {
         ) : network.enabled ? (
           <View style={styles.actionsSection}>
             <Text style={styles.persistenceText}>
-              La partecipazione resta attiva dopo la chiusura o il riavvio dell’app, finché non la
-              revochi esplicitamente.
+              La scelta resta salvata. Non disturbare sospende la posizione di rete e i nuovi SOS dei vicini finché non riattivi la rete. I contatti fidati restano abilitati.
             </Text>
             <Pressable
-              accessibilityLabel="Lascia la Rete SafeMeLink"
+              accessibilityLabel="Non disturbare per gli SOS dei vicini"
               accessibilityRole="button"
               disabled={isBusy}
               onPress={leaveNetwork}
               style={[styles.secondaryButton, isBusy && styles.buttonDisabled]}>
               <Text style={styles.secondaryButtonText}>
-                {network.isSaving ? 'AGGIORNAMENTO…' : 'LASCIA LA RETE'}
+                {network.isSaving ? 'AGGIORNAMENTO…' : 'NON DISTURBARE'}
               </Text>
             </Pressable>
           </View>
         ) : (
           <View style={styles.actionsSection}>
             <Text style={styles.consentText}>
-              Partecipando consenti a SafeMeLink di mantenere una presenza tecnica protetta per
+              Partecipando consenti a SafeMeLink di mantenere la posizione aggiornata anche in background per
               valutare le emergenze nelle vicinanze. Nessun utente può vedere dove ti trovi.
             </Text>
             <Pressable

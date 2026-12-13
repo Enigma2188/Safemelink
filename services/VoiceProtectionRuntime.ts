@@ -354,7 +354,10 @@ export const VoiceProtectionRuntime = {
       activeVoiceEmergencies.delete(userId);
       if (activeId) void persistAttempt(userId).catch(() => console.warn('[VoiceProtection] recovery journal unavailable'));
     }
-    if (correlated && sosRequestLockOwner === userId && !sosExecutionInFlight && !scheduledSOS) {
+    // A matched terminal event can arrive before finally. requestSOS still
+    // rejects every trigger while the previous execution is in flight.
+    if (correlated && sosRequestLockOwner === userId && !scheduledSOS &&
+        (!sosExecutionInFlight || (activeId && remoteMatches))) {
       sosRequestLockedUntil = 0;
       sosRequestLockOwner = null;
     }

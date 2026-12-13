@@ -2672,8 +2672,8 @@ export default function HomeScreen() {
                 {sosNetwork.isLoading
                   ? 'VERIFICA…'
                   : sosNetwork.enabled
-                    ? 'ATTIVA'
-                    : 'DISATTIVA'}
+                    ? sosNetwork.status === 'available' ? 'ATTIVA' : 'DA VERIFICARE'
+                    : sosNetwork.status === 'off' ? 'DISATTIVA' : 'DA VERIFICARE'}
               </Text>
               {sosNetwork.enabled || sosNetwork.message ? (
                 <Text accessibilityLiveRegion="polite" style={styles.summaryLabel}>
@@ -2684,12 +2684,21 @@ export default function HomeScreen() {
             <Pressable
               accessibilityLabel={
                 sosNetwork.enabled
-                  ? 'Disattiva Rete SafeMeLink'
+                  ? 'Non disturbare per i vicini fino alla riattivazione'
                   : 'Attiva Rete SafeMeLink'
               }
               accessibilityRole="button"
               disabled={sosNetwork.isLoading || sosNetwork.isSaving || !userId}
-              onPress={() => void toggleSOSNetwork()}
+              onPress={() => Alert.alert(
+                sosNetwork.enabled ? 'Non disturbare' : 'Attivare la Rete SafeMeLink?',
+                sosNetwork.enabled
+                  ? 'Sospendi la posizione di rete e i nuovi avvisi dei vicini fino alla riattivazione. I tuoi SOS e i contatti fidati restano disponibili.'
+                  : 'Per ricevere SOS nelle vicinanze, autorizzi SafeMeLink ad aggiornare la tua posizione anche in background. Puoi sospendere la rete quando vuoi.',
+                [
+                  { text: 'Annulla', style: 'cancel' },
+                  { text: sosNetwork.enabled ? 'Sospendi' : 'Attiva', onPress: () => void toggleSOSNetwork() },
+                ],
+              )}
               style={[
                 styles.networkToggle,
                 sosNetwork.enabled && styles.networkToggleActive,
@@ -2703,7 +2712,7 @@ export default function HomeScreen() {
                 {sosNetwork.isSaving
                   ? 'ATTENDI…'
                   : sosNetwork.enabled
-                    ? 'LASCIA'
+                    ? 'NON DISTURBARE'
                     : 'ATTIVA'}
               </Text>
             </Pressable>
@@ -3459,6 +3468,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   networkToggle: {
+    maxWidth: '46%',
     alignItems: 'center',
     borderColor: 'rgba(69, 183, 255, 0.45)',
     borderRadius: 12,
@@ -3473,6 +3483,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(53, 228, 135, 0.5)',
   },
   networkToggleText: {
+    textAlign: 'center',
     color: '#45B7FF',
     fontSize: 12,
     fontWeight: '900',

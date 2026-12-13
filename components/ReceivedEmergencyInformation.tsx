@@ -4,7 +4,8 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '@/backend/auth/AuthProvider';
 import { ReceivedEmergencyProfileRequest, type EmergencyInformationResult } from '@/services/ReceivedEmergencyProfile';
 
-export function ReceivedEmergencyInformation({ sosId, snapshot }: { sosId: string; snapshot: object }) {
+export function ReceivedEmergencyInformation({ sosId, snapshot, dark = false }: { sosId: string; snapshot: object; dark?: boolean }) {
+  const styles = dark ? night : day;
   const { session, isInitializing } = useAuth();
   const userId = session?.user.id;
   const focused = useIsFocused();
@@ -56,12 +57,14 @@ export function ReceivedEmergencyInformation({ sosId, snapshot }: { sosId: strin
   </View>;
 }
 
-const styles = StyleSheet.create({
-  section: { marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#dce3e8' },
-  heading: { color: '#11181c', fontSize: 17, fontWeight: '800' },
-  notice: { color: '#52616b', fontSize: 14, marginTop: 4 },
+const makeStyles = (dark: boolean) => StyleSheet.create({
+  section: { marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: dark ? '#31506b' : '#dce3e8' },
+  heading: { color: dark ? '#f5fbff' : '#11181c', fontSize: 17, fontWeight: '800' },
+  notice: { color: dark ? '#bfd6e9' : '#52616b', fontSize: 14, marginTop: 4 },
   retry: { minHeight: 48, justifyContent: 'center', marginTop: 8 },
-  retryText: { color: '#0a7ea4', fontSize: 15, fontWeight: '700' },
-  label: { color: '#52616b', fontSize: 13, fontWeight: '700', marginTop: 12 },
-  value: { color: '#11181c', fontSize: 16, marginTop: 3, flexShrink: 1 },
+  retryText: { color: dark ? '#62f2dc' : '#0a7ea4', fontSize: 15, fontWeight: '700' },
+  label: { color: dark ? '#bfd6e9' : '#52616b', fontSize: 13, fontWeight: '700', marginTop: 12 },
+  value: { color: dark ? '#f5fbff' : '#11181c', fontSize: 16, marginTop: 3, flexShrink: 1 },
 });
+const day = makeStyles(false);
+const night = makeStyles(true);

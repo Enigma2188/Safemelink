@@ -184,6 +184,10 @@ jobs:
 
       - name: Core recovered regressions and SMS Java harness
         run: |
+          node scripts/test-voice-repeat-close.cjs
+          node scripts/test-voice-music.cjs
+          node scripts/test-received-sos-map.cjs
+          node scripts/test-received-sos-lifecycle.cjs
           node scripts/test-voice-activation-owner.cjs
           node scripts/test-voice-service-loss.cjs
           node scripts/test-voice-service-restore.cjs
@@ -213,11 +217,28 @@ jobs:
 
       - name: Generate the ephemeral Android project
         env:
+          SAFEMELINK_ANDROID_MAPS_API_KEY: ${{ secrets.SAFEMELINK_ANDROID_MAPS_API_KEY }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
+          node <<'NODE'
+          const config = require('./app.config.js')({ config: require('./app.json').expo });
+          if (!config.extra?.androidMapsConfigured || !config.android?.config?.googleMaps?.apiKey) {
+            console.error('::error::Missing or malformed SAFEMELINK_ANDROID_MAPS_API_KEY for CORE SOS map.');
+            process.exit(1);
+          }
+          NODE
           set -o pipefail
           npx expo prebuild --platform android --clean --no-install 2>&1 | tee expo-prebuild.log
+          python3 - <<'PYTHON'
+          import os, xml.etree.ElementTree as ET
+          android = '{http://schemas.android.com/apk/res/android}'
+          manifest = ET.parse('android/app/src/main/AndroidManifest.xml')
+          values = [item.get(android + 'value') for item in manifest.findall('./application/meta-data')
+                    if item.get(android + 'name') == 'com.google.android.geo.API_KEY']
+          if values != [os.environ['SAFEMELINK_ANDROID_MAPS_API_KEY'].strip()]:
+              raise SystemExit('::error::CORE Maps configuration missing or different in AndroidManifest.')
+          PYTHON
 
       - name: Validate generated Android configuration
         run: node scripts/validate-generated-android.cjs
@@ -241,9 +262,17 @@ jobs:
       - name: Build standalone test APK
         working-directory: android
         env:
+          SAFEMELINK_ANDROID_MAPS_API_KEY: ${{ secrets.SAFEMELINK_ANDROID_MAPS_API_KEY }}
           EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
           EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
+          node <<'NODE'
+          const config = require('../app.config.js')({ config: require('../app.json').expo });
+          if (!config.extra?.androidMapsConfigured || !config.android?.config?.googleMaps?.apiKey) {
+            console.error('::error::Missing or malformed SAFEMELINK_ANDROID_MAPS_API_KEY for CORE SOS map.');
+            process.exit(1);
+          }
+          NODE
           set -o pipefail
           chmod +x gradlew
           echo "Generate current release JS bundle, then assemble APK"

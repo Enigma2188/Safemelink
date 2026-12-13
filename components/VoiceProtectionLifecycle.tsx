@@ -21,6 +21,7 @@ const MIN_RESTART_DELAY_MS = 1_500;
 const MAX_RESTART_DELAY_MS = 30_000;
 const RAPID_TERMINATION_MS = 3_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
+const CLOSE_RECHECK_MS = [3_000, 6_000, 12_000];
 const VOICE_TRIGGER_COOLDOWN_MS = 30_000;
 let recognitionOwnerSequence = 0;
 
@@ -153,7 +154,9 @@ export function VoiceProtectionLifecycle() {
     VoiceProtectionRuntime.setRecognitionState(targetUserId, 'error');
   }, [stopRecognition]);
 
-  const startRecognition = useCallback(async (targetUserId: string, refreshConfiguration = false) => {
+  const startRecognition = useCallback(async function startSession(
+    targetUserId: string, refreshConfiguration = false, closeRecheck: number | null = null,
+  ): Promise<void> {
     if (Platform.OS !== 'android') return;
     if (VoiceProtectionRuntime.isMicrophoneReservedForLab?.()) return;
     if (activeUserIdRef.current !== targetUserId) return;
@@ -232,7 +235,7 @@ export function VoiceProtectionLifecycle() {
       if (!current()) return;
       VoiceProtectionRuntime.setRecognitionState(targetUserId, 'verifying_sos');
       const recovery = await withSafetyTimeout(VoiceSOSRecovery.inspect(targetUserId, events), 'voice_server_recovery', 12_000)
-        .catch(() => ({kind:'uncertain' as const,attemptId:null}));
+        .catch(() => ({kind:'uncertain' as const,attemptId:null,reason:'inspection_timeout' as const}));
       if (!current()) return;
       if ('attempt' in recovery && recovery.attempt) VoiceProtectionRuntime.restoreSOSAttempt(targetUserId, recovery.attempt);
       if (recovery.kind !== 'clear') {
@@ -242,6 +245,19 @@ export function VoiceProtectionLifecycle() {
         sosSuspendedRef.current = true;
         stopRecognition();
         VoiceProtectionRuntime.setRecognitionState(targetUserId, recovery.kind === 'active' ? 'sos_active' : 'sos_uncertain');
+        // A temporary verification failure after closure must not strand an enabled
+        // listener. Re-read all guards and journals on each bounded retry.
+        if (closeRecheck !== null && closeRecheck < CLOSE_RECHECK_MS.length &&
+            recovery.kind === 'uncertain' &&
+            (recovery.reason === 'remote_check_failed' || recovery.reason === 'inspection_timeout')) {
+          const stoppedGeneration = recognitionGenerationRef.current;
+          postSOSRecoveryTimerRef.current = setTimeout(() => {
+            postSOSRecoveryTimerRef.current = null;
+            if (recognitionGenerationRef.current !== stoppedGeneration || !shouldListenRef.current ||
+                activeUserIdRef.current !== targetUserId || VoiceProtectionRuntime.isRecognitionStopped(targetUserId)) return;
+            void startSession(targetUserId, true, closeRecheck + 1);
+          }, CLOSE_RECHECK_MS[closeRecheck]);
+        }
         return;
       }
       const released = await VoiceProtectionRuntime.clearVerifiedSuspension(targetUserId, recovery.attemptId, 'attempt' in recovery ? recovery.attempt : undefined).catch(() => false);
@@ -444,13 +460,15 @@ export function VoiceProtectionLifecycle() {
       !sosRequestedForSessionRef.current &&
       now - lastVoiceTriggerAtRef.current >= VOICE_TRIGGER_COOLDOWN_MS
     ) {
+      const currentUserId = activeUserIdRef.current;
+      const generation = recognitionGenerationRef.current;
+      partialMatchAt.current = null;
+      if (!currentUserId || !VoiceProtectionRuntime.requestSOS(currentUserId)) return;
+      // Do not latch a rejected request or write through a synchronous teardown.
+      if (generation !== recognitionGenerationRef.current || activeUserIdRef.current !== currentUserId) return;
       console.info('[VoiceProtection Lifecycle] VOICE_MATCH_OK');
       sosRequestedForSessionRef.current = true;
       lastVoiceTriggerAtRef.current = now;
-      const currentUserId = activeUserIdRef.current;
-      if (currentUserId) {
-        VoiceProtectionRuntime.requestSOS(currentUserId);
-      }
     }
   });
 
@@ -583,7 +601,7 @@ export function VoiceProtectionLifecycle() {
       // Release the recognizer while the SOS pipeline uses the microphone/location.
       stopRecognition();
     });
-    const recoverAfterSOS = (executionUserId: string) => {
+    const recoverAfterSOS = (executionUserId: string, closed = false) => {
       const wasSuspended = sosSuspendedRef.current || !recognitionStartedRef.current;
       if (executionUserId === activeUserIdRef.current) sosSuspendedRef.current = false;
       if (!wasSuspended || executionUserId !== activeUserIdRef.current ||
@@ -600,11 +618,11 @@ export function VoiceProtectionLifecycle() {
       postSOSRecoveryTimerRef.current = setTimeout(() => {
         postSOSRecoveryTimerRef.current = null;
         if (disposed || activeUserIdRef.current !== executionUserId) return;
-        void startRecognition(executionUserId, true);
+        void startRecognition(executionUserId, true, closed ? 0 : null);
       }, 1_500);
     };
     const removeSOSClosedListener = VoiceProtectionRuntime.onSOSClosed((executionUserId) => {
-      recoverAfterSOS(executionUserId);
+      recoverAfterSOS(executionUserId, true);
     });
     const removeSOSFailedListener = VoiceProtectionRuntime.onSOSFailed((executionUserId) => {
       recoverAfterSOS(executionUserId);

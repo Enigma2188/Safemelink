@@ -8,16 +8,18 @@ function fixture(configured = true, native = true, os = 'android') {
   let si = 0, ri = 0, ei = 0, loads = 0, timerId = 0;
   let motionChanged;
   const modules = {
+    'react-native-safe-area-context': { SafeAreaProvider: 'Provider', SafeAreaView: 'Safe' },
+    '@expo/vector-icons': { Ionicons: 'Icon' },
     'expo-constants': { default: { expoConfig: { extra: { androidMapsConfigured: configured } } } },
     'react-native': { Platform: { OS: os }, UIManager: { getViewManagerConfig: () => native ? {} : null },
       AccessibilityInfo: {
         addEventListener: (_, listener) => { motionChanged = listener; return { remove() { motionChanged = undefined; } }; },
         isReduceMotionEnabled: () => Promise.resolve(false),
       },
-      View: 'View', Text: 'Text', Pressable: 'Button', StyleSheet: { create: x => x, absoluteFill: {}, absoluteFillObject: {} } },
+      Modal: 'Modal', View: 'View', Text: 'Text', Pressable: 'Button', StyleSheet: { create: x => x, absoluteFill: {}, absoluteFillObject: {} } },
     '@/services/ReceivedSOSDetail': { describePositionAge: () => 'age', POSITION_STALE_AFTER_MS: 120_000 },
     'react/jsx-runtime': { jsx: (type, props, key) => ({ type, props, key }), jsxs: (type, props, key) => ({ type, props, key }) },
-    'react-native-maps': { default: 'NativeMap', Marker: 'Marker', Circle: 'Circle', PROVIDER_GOOGLE: 'google' },
+    'react-native-maps': { default: 'NativeMap', Marker: 'Marker', Polyline: 'Polyline', Circle: 'Circle', PROVIDER_GOOGLE: 'google' },
     react: {
       Component: class {},
       useState: initial => { const i = si++; if (!(i in values)) values[i] = initial; return [values[i], v => { values[i] = v; }]; },
@@ -112,7 +114,12 @@ console.log('PASS bounded native readiness timeout hides unavailable map');
   const boundary = nodes(tree).find(n => typeof n.type === 'function' && n.type.prototype.componentDidCatch);
   const instance = new boundary.type(); instance.props = boundary.props; instance.componentDidCatch();
   const fallback = f.render();
-  assert.ok(!nodes(fallback).some(n => n.type === 'NativeMap' || n.type === 'Button'));
+  assert.ok(!nodes(fallback).some(n => n.type === 'NativeMap'));
+  const buttons = nodes(fallback).filter(n => n.type === 'Button');
+  assert.equal(buttons.length, 1);
+  assert.equal(buttons[0].props.children.props.children, 'Riprova mappa');
+  buttons[0].props.onPress();
+  assert.ok(nodes(f.render()).some(n => n.type === 'NativeMap'));
   f.cleanup();
 }
 console.log('PASS native render failure also removes misleading follow/recenter controls');
@@ -192,3 +199,34 @@ for (const step of [prebuild, bundle]) {
 }
 console.log('PASS optional Maps key reaches native generation AND JS config evaluation, never embedded in source');
 console.log('Native rendering, gestures, tiles and API-key acceptance remain NOT VERIFIED without a real APK/device.');
+
+for (const os of ['android', 'ios']) {
+  const f = fixture(true, true, os);
+  const now = 1800000000000;
+  const point = { ...f.selection.position, observedAt: new Date(now).toISOString(), accuracy: 54 };
+  const selection = { position: point, lastKnown: true, issue: 'unchanged' };
+  const find = (tree, type) => nodes(tree).find(n => n.type === type);
+  f.render({selection, verifiedAt: now + 5000, trail: [{ ...point, latitude: 0.99 },point]});
+  const original = find(f.render(), 'NativeMap');
+  original.props.onMapReady();
+  let tree = f.render();
+  assert.equal(find(tree,'Polyline').props.coordinates.length, 2);
+  assert.equal(find(tree,'NativeMap').props.userInterfaceStyle,'light');
+  nodes(tree).filter(n => n.type === 'Button')[1].props.onPress();
+  tree = f.render();
+  assert.ok(find(tree,'Modal'));
+  original.props.onMapReady();
+  assert.ok(find(f.render(),'View'));
+  assert.equal(nodes(f.render()).filter(n => n.type === 'Button').length,1);
+  find(tree,'NativeMap').props.onMapReady();
+  tree = f.render({ verifiedAt: now + 120000 });
+  assert.equal(find(tree, 'Polyline'), undefined);
+  assert.ok(find(tree, 'Marker'));
+  assert.ok(nodes(tree).some(n => n.props.children === 'Posizione obsoleta'));
+  tree = f.render({authorized:false});
+  assert.ok(!nodes(tree).some(n => ['Marker','Circle','Polyline'].includes(n.type)));
+  find(tree, 'Modal').props.onRequestClose();
+  assert.equal(find(f.render(),'Modal'), undefined);
+  f.cleanup();
+}
+console.log('PASS expansion, late map readiness, staleness and authorization shield');

@@ -66,7 +66,7 @@ export function ReceivedPersonalSafetyInformation({ sosId, snapshot }: { sosId: 
     {message ? <Text style={styles.copy}>{message}</Text> : null}
   </View>;
 }
-const styles = StyleSheet.create({ card: { paddingTop: 16, marginTop: 16, borderTopWidth: 1, borderTopColor: '#dce3e8' },
-  title: { color: '#11181c', fontSize: 17, fontWeight: '800' }, copy: { color: '#52616b', fontSize: 15, marginTop: 6, lineHeight: 22 },
-  label: { color: '#11181c', fontSize: 15, fontWeight: '700', marginTop: 12 }, button: { minHeight: 48, padding: 14, marginTop: 12, backgroundColor: '#0a7ea4', borderRadius: 6 },
+const styles = StyleSheet.create({ card: { paddingTop: 16, marginTop: 16, borderTopWidth: 1, borderTopColor: '#31506b' },
+  title: { color: '#f5fbff', fontSize: 17, fontWeight: '800' }, copy: { color: '#bfd6e9', fontSize: 15, marginTop: 6, lineHeight: 22 },
+  label: { color: '#f5fbff', fontSize: 15, fontWeight: '700', marginTop: 12 }, button: { minHeight: 48, padding: 14, marginTop: 12, backgroundColor: '#106481', borderRadius: 6 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '700', textAlign: 'center' } });

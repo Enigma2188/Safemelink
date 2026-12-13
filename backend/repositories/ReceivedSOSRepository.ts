@@ -44,16 +44,22 @@ export const ReceivedSOSRepository = {
 
   async getById(sosId: string) {
     const controller = new AbortController();
-    const timeoutId = setTimeout(
-      () => controller.abort(),
-      RECEIVED_SOS_REQUEST_TIMEOUT_MS,
-    );
-
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
-      const { data, error } = await requireSupabaseClient()
-        .rpc('get_received_sos', { target_sos_id: sosId })
-        .abortSignal(controller.signal)
-        .single();
+      // Some transports ignore abort. A late detail must never repopulate the
+      // screen or hold all subsequent authorized reads indefinitely.
+      const { data, error } = await Promise.race([
+        requireSupabaseClient()
+          .rpc('get_received_sos', { target_sos_id: sosId })
+          .abortSignal(controller.signal)
+          .single(),
+        new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => {
+            reject(new ReceivedSOSRequestTimeoutError());
+            controller.abort();
+          }, RECEIVED_SOS_REQUEST_TIMEOUT_MS);
+        }),
+      ]);
 
       if (error) {
         throw new BackendError('Impossibile caricare il dettaglio SOS.', error);
@@ -66,7 +72,7 @@ export const ReceivedSOSRepository = {
       }
       throw error;
     } finally {
-      clearTimeout(timeoutId);
+      if (timeoutId !== null) clearTimeout(timeoutId);
     }
   },
 };

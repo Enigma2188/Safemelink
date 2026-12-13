@@ -213,7 +213,7 @@ check('SOS network background location is bounded, opportunistic and account-sco
   assert.match(sosNetworkService, /BACKGROUND_UPDATE_DISTANCE_METERS = 100/);
   assert.match(sosNetworkService, /pausesUpdatesAutomatically: true/);
   assert.match(sosNetworkService, /session\?\.user\.id !== expectedUserId/);
-  assert.match(sosNetworkProvider, /FOREGROUND_REFRESH_MS = 10 \* 60 \* 1_000/);
+  assert.match(sosNetworkProvider, /FOREGROUND_REFRESH_MS = 5 \* 60 \* 1_000/);
   assert.match(
     sosNetworkProvider,
     /consecutiveFailures > 0 && consecutiveFailures <= 3[\s\S]*30_000 \* 2 \*\* \(consecutiveFailures - 1\)/,
@@ -241,7 +241,7 @@ check('SOS network background location is bounded, opportunistic and account-sco
   assert.match(sosNetworkProvider, /SOS_NETWORK_OPT_IN_ENABLED/);
   assert.match(
     sosNetworkProvider,
-    /startBackgroundUpdates\(\)[\s\S]*publishForegroundPresence/,
+    /startBackgroundUpdates\(expectedUserId\)[\s\S]*publishForegroundPresence/,
   );
   assert.match(
     sosNetworkProvider,

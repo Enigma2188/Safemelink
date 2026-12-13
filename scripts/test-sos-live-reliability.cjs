@@ -81,6 +81,46 @@ function fixture(os = 'ios', version = 15) {
   return f;
 }
 const tests = [
+  ['stalled foreground stream and a hung one-shot recover without leaving the screen', async () => {
+    for (const [platform, api] of [['android',24],['android',31],['android',36],['ios',15]]) {
+      const f = fixture(platform, api);
+      const old = deferred(); f.fix = old;
+      await f.service.start('A','remote'); await drain();
+      await f.tick(12001); await f.tick(33000);
+      f.fix = null;
+      await f.tick(45000);
+      assert.equal(f.starts, 2); assert.equal(f.statusCalls, 1);
+      assert.equal(f.calls.length, 1); assert.equal(f.calls[0].id, 'remote');
+      old.resolve({ timestamp: 1800000000000, coords: {latitude:3,longitude:5,accuracy:8} });
+      await f.tick(10000); assert.equal(f.calls.length, 1);
+      await f.service.stop('A'); await f.tick(300000); assert.equal(f.starts, 2);
+    }
+  }],
+  ['silent stream never restarts in background, on uncertainty, closure or account mismatch', async () => {
+    for (const reason of ['background','offline','closed','owner','session']) {
+      const f = fixture('android',34); f.fix = deferred();
+      await f.service.start('A','remote'); await drain();
+      if (reason === 'background') f.appState.currentState = 'background';
+      if (reason === 'offline') f.status = new Error('network');
+      if (reason === 'closed') f.status.sos_status = 'closed';
+      if (reason === 'owner') f.status.is_owner = false;
+      if (reason === 'session') f.actor = 'B';
+      await f.tick(13000); await f.tick(90000);
+      assert.equal(f.starts,1); assert.equal(f.calls.length,0);
+      if (reason === 'closed') assert.equal(f.background,false);
+      if (reason === 'offline') {
+        f.status = {sos_id:'remote',is_owner:true,sos_status:'accepted'}; f.fix = null;
+        await f.tick(45000); assert.equal(f.starts,2);
+      }
+      await f.service.stop('A');
+    }
+  }],
+  ['stationary iOS in foreground requests fresh observations without faking a timestamp', async () => {
+    const f = fixture('ios',15); await f.service.start('A','remote'); await drain();
+    await f.tick(45000); assert.equal(f.calls.length,2);
+    f.appState.currentState='background'; await f.tick(45000); assert.equal(f.calls.length,2);
+    await f.service.stop('A');
+  }],
   ['future native timestamps cannot suppress recovery or displace a valid batch fix', async () => {
     const f = fixture('android', 34);
     const origin = 1_800_000_000_000;

@@ -86,10 +86,14 @@ export default function NativeReceivedSOSScreen() {
     scroll.current?.scrollTo({ y: 0, animated: false });
   };
 
-  return <SafeAreaView style={styles.safe}><ScrollView ref={scroll} contentContainerStyle={styles.container}>
-    <Text accessibilityRole="header" style={styles.title}>SOS SafeMeLink</Text>
+  return <SafeAreaView edges={['left', 'right', 'bottom']} style={styles.safe}><ScrollView ref={scroll} contentContainerStyle={styles.container}>
+    <View style={styles.top}>
+      <Text accessibilityRole="header" style={styles.title}>SafeMeLink</Text>
+      {visible && state.kind === 'active' && state.sos ?
+        <Text style={styles.status}>SOS · {labels[state.sos.sos_status]}</Text> : null}
+    </View>
     {showMap ? <ReceivedSOSMap key={scope} authorized={state.kind === 'active'}
-      selection={state.selection} verifiedAt={state.refreshedAt} /> : null}
+      selection={state.selection} trail={state.trail} verifiedAt={state.refreshedAt} /> : null}
     {!userId && !isInitializing ? <Text style={styles.notice}>Accedi per visualizzare questo SOS.</Text> : null}
     {!sosId ? <Text style={styles.notice}>Identificativo SOS non disponibile.</Text> : null}
     {visible && state.kind === 'loading' ? <Text accessibilityLiveRegion="polite" style={styles.notice}>
@@ -100,38 +104,40 @@ export default function NativeReceivedSOSScreen() {
     {visible && state.kind === 'terminal' ? <View style={styles.card}><Text style={styles.value}>{state.lifecycle ? labels[state.lifecycle.sos_status] : 'SOS concluso'}</Text>
       <Text style={styles.notice}>Emergenza conclusa: posizione e informazioni protette non sono più disponibili.</Text></View> : null}
     {visible && state.kind === 'active' && state.sos ? <View style={styles.card}>
-      <Text style={styles.name}>{state.sos.sender_display_name}</Text>
-      <Text style={styles.notice}>Ha attivato una richiesta di aiuto.</Text>
-      <Text style={styles.label}>Stato</Text><Text style={styles.value}>{labels[state.sos.sos_status]}</Text>
+      {!showMap && state.sos.sender_display_name?.trim() ? <Text style={styles.name}>{state.sos.sender_display_name}</Text> : null}
+
       {position ? <View style={styles.mapActions}>
-        <Text style={styles.mapHint}>Segui la posizione su {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}. Aprendo la mappa condividi l’area visualizzata con il provider.</Text>
-        <Pressable accessibilityRole="button" style={styles.liveButton} onPress={openMap}><Text style={styles.liveText}>Apri mappa Live SOS</Text></Pressable>
-        <Pressable accessibilityRole="button" style={styles.navigatorButton} onPress={() => void openNavigator()}><Text style={styles.link}>Apri nel navigatore</Text></Pressable>
+        {!showMap ? <>
+          <Text style={styles.mapHint}>Segui la posizione su {Platform.OS === 'ios' ? 'Apple Maps' : 'Google Maps'}. Aprendo la mappa condividi l’area visualizzata con il provider.</Text>
+          <Pressable accessibilityRole="button" style={styles.liveButton} onPress={openMap}><Text style={styles.liveText}>Apri mappa Live SOS</Text></Pressable>
+        </> : null}
+        <Pressable accessibilityRole="button" style={styles.navigatorButton} onPress={() => void openNavigator()}><Text style={styles.liveText}>Apri nel navigatore</Text></Pressable>
         <Text style={styles.mapHint}>Il navigatore apre il punto selezionato e non segue automaticamente i nuovi aggiornamenti SOS.</Text>
       </View> : null}
+      {state.sos.sos_status === 'open' ? <Pressable accessibilityRole="button" style={styles.primary} onPress={() => { if (currentState()) void controller.current?.accept(); }}><Text style={styles.buttonText}>Prendi in carico SOS</Text></Pressable> : null}
+      {state.lifecycle?.accepted_by_me ? <Text style={styles.notice}>Hai preso in carico questo SOS.</Text> : null}
     </View> : null}
 
     {visible && state.kind === 'active' && state.sos ? <View style={styles.card}>
+      {showMap && state.sos.sender_display_name?.trim() ? <Text style={styles.name}>{state.sos.sender_display_name}</Text> : null}
       <Text style={styles.label}>Data e ora SOS</Text><Text style={styles.value}>{new Date(state.sos.event_time).toLocaleString()}</Text>
       <Text style={styles.label}>{state.selection.lastKnown ? 'Ultima posizione conosciuta' : 'Posizione'}</Text>
       <Text style={styles.value}>{position ? `${position.latitude}, ${position.longitude}` : 'Posizione utilizzabile non disponibile.'}</Text>
-      {position ? <>
-        <Text style={styles.label}>Rilevazione GPS — timestamp dichiarato</Text>
+      {position && !showMap ? <>
+        <Text style={styles.label}>Rilevazione GPS</Text>
         <Text style={styles.value}>{position.observedAt ? new Date(position.observedAt).toLocaleString() : 'Non disponibile'}</Text>
         <Text style={styles.notice}>{describePositionAge(position.observedAt, state.refreshedAt ?? Date.now())}</Text>
-        <Text style={styles.label}>Accuratezza GPS</Text><Text style={styles.value}>{position.accuracy === null ? 'Non disponibile' : `Circa ±${Math.round(position.accuracy)} m`}</Text>
+        <Text style={styles.label}>Accuratezza GPS</Text><Text style={styles.value}>{!position.accuracy ? 'Non disponibile' : `Circa ±${Math.ceil(position.accuracy)} m`}</Text>
       </> : null}
       {state.selection.issue ? <Text style={styles.notice}>{state.selection.issue === 'future'
         ? 'Timestamp futuro anomalo: aggiornamento non utilizzato.' : state.selection.issue === 'unchanged'
           ? 'Nessuna nuova rilevazione GPS: è mostrata l’ultima posizione conosciuta.'
           : 'Aggiornamento assente, non valido o fuori ordine: non è una nuova posizione.'}</Text> : null}
       {state.selection.issue === 'future' && state.sos.location_updated_at ? <Text style={styles.value}>Timestamp anomalo ricevuto: {new Date(state.sos.location_updated_at).toLocaleString()}</Text> : null}
-      <Text style={styles.label}>Ultima verifica della schermata</Text><Text style={styles.value}>{state.refreshedAt ? new Date(state.refreshedAt).toLocaleString() : 'Non disponibile'}</Text>
-      <Text style={styles.notice}>L’ora di ricezione della posizione sul server non è disponibile. La verifica della schermata non è una nuova rilevazione GPS.</Text>
+      <Text style={styles.label}>Ultima verifica SOS</Text><Text style={styles.value}>{state.refreshedAt ? new Date(state.refreshedAt).toLocaleString() : 'Non disponibile'}</Text>
+      <Text style={styles.notice}>La verifica SOS non indica un nuovo rilevamento GPS.</Text>
       <Text style={styles.label}>Riferimento evento</Text><Text style={styles.value}>{state.sos.sos_id.slice(0, 8).toUpperCase()}</Text>
-      {state.sos.sos_status === 'open' ? <Pressable accessibilityRole="button" style={styles.primary} onPress={() => { if (currentState()) void controller.current?.accept(); }}><Text style={styles.buttonText}>Prendi in carico SOS</Text></Pressable> : null}
-      {state.lifecycle?.accepted_by_me ? <Text style={styles.notice}>Hai preso in carico questo SOS.</Text> : null}
-      <ReceivedEmergencyInformation key={`${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />
+      <ReceivedEmergencyInformation dark key={`${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />
       {Platform.OS === 'android' && <ReceivedPersonalSafetyInformation key={`private:${userId}:${sosId}`} sosId={state.sos.sos_id} snapshot={state.sos} />}
     </View> : null}
     {navigationError ? <Text style={styles.notice}>Impossibile completare la navigazione. Riprova.</Text> : null}
@@ -140,19 +146,23 @@ export default function NativeReceivedSOSScreen() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#f7f9fb' }, container: { flexGrow: 1, padding: 20 },
-  title: { color: '#b71c1c', fontSize: 30, fontWeight: '900', marginBottom: 20 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 18, marginBottom: 10 },
-  name: { color: '#11181c', fontSize: 22, fontWeight: '900' },
-  label: { color: '#52616b', fontSize: 13, fontWeight: '700', marginTop: 12 },
-  value: { color: '#11181c', fontSize: 16, marginTop: 3 },
-  notice: { color: '#52616b', fontSize: 15, lineHeight: 22, marginTop: 8 },
-  mapActions: { gap: 6, marginTop: 16, borderTopColor: '#CADCE5', borderTopWidth: 1, paddingTop: 12 },
-  mapHint: { color: '#445B69', fontSize: 14, lineHeight: 20 },
-  liveButton: { backgroundColor: '#0A5369', minHeight: 50, borderRadius: 14, padding: 14, justifyContent: 'center' },
-  liveText: { color: '#FFF', fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  navigatorButton: { minHeight: 46, justifyContent: 'center' },
-  primary: { backgroundColor: '#b71c1c', minHeight: 48, borderRadius: 6, padding: 14, marginTop: 16 },
+  safe: { flex: 1, backgroundColor: '#07162b' },
+  container: { flexGrow: 1, paddingHorizontal: 14, paddingBottom: 24 },
+  top: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingVertical: 14 },
+  title: { color: '#f5fbff', fontSize: 23, fontWeight: '800' },
+  status: { color: '#fff', fontSize: 16, fontWeight: '800', backgroundColor: '#b41c38', paddingVertical: 7, paddingHorizontal: 14, borderRadius: 22 },
+  card: { backgroundColor: '#102841', borderRadius: 18, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: '#24445f' },
+  name: { color: '#fff', fontSize: 22, fontWeight: '800' },
+  label: { color: '#a9c7df', fontSize: 14, fontWeight: '600', marginTop: 12 },
+  value: { color: '#f5fbff', fontSize: 17, fontWeight: '600', marginTop: 4, fontVariant: ['tabular-nums'] },
+  notice: { color: '#d1e4f4', fontSize: 15, lineHeight: 22, marginTop: 8 },
+  mapActions: { gap: 10, marginTop: 10 },
+  mapHint: { color: '#bfd6e9', fontSize: 14, lineHeight: 20 },
+  liveButton: { backgroundColor: '#40edd8', minHeight: 52, borderRadius: 14, padding: 14, justifyContent: 'center' },
+  liveText: { color: '#032033', fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  navigatorButton: { backgroundColor: '#40edd8', minHeight: 50, borderRadius: 14, padding: 12, justifyContent: 'center' },
+  primary: { backgroundColor: '#b41c38', minHeight: 50, borderRadius: 14, padding: 14, marginTop: 16 },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '800', textAlign: 'center' },
-  secondary: { minHeight: 48, padding: 14, marginTop: 14 }, link: { color: '#0a7ea4', fontSize: 16, fontWeight: '700', textAlign: 'center' },
+  secondary: { minHeight: 48, padding: 14, marginTop: 14 },
+  link: { color: '#63f1df', fontSize: 16, fontWeight: '700', textAlign: 'center' },
 });

@@ -15,6 +15,7 @@ const SOS_LIVE_INITIAL_FIX_TIMEOUT_MS = 12_000;
 const SOS_LIVE_MOVING_INTERVAL_MS = 10_000;
 const SOS_LIVE_STILL_INTERVAL_MS = 30_000;
 const SOS_LIVE_FIX_RECOVERY_MS = 45_000;
+const SOS_LIVE_REPAIR_MS = 2 * SOS_LIVE_FIX_RECOVERY_MS;
 const SOS_LIVE_MOVING_SPEED_MPS = 1;
 
 let foregroundSubscription: Location.LocationSubscription | null = null;
@@ -225,7 +226,8 @@ const requestCurrentFix = async (userId: string, sosId: string, generation: numb
       }),
     ]);
     const age = Date.now() - location.timestamp;
-    if (generation === lifecycleGeneration && age >= 0 && age < SOS_GPS_SILENCE_MS) {
+    if (generation === lifecycleGeneration && age >= 0 && age < SOS_GPS_SILENCE_MS &&
+        location.timestamp > (status?.lastFixAt ?? -1)) {
       await publishLocation(userId, sosId, location);
     }
   } catch (error: unknown) {
@@ -237,19 +239,31 @@ const requestCurrentFix = async (userId: string, sosId: string, generation: numb
   }
 };
 
-// A registered task can be silent. Ask for a real fix while the Android
-// runtime is executing. Native location updates remain responsible during sleep.
+// A native registration alone is not evidence that coordinates still arrive.
+// Only repair from a visible app, after fresh server and account verification.
+function needsVisibleRepair() {
+  return AppState.currentState === 'active' && status !== null &&
+    Date.now() - Math.max(status.lastFixAt ?? 0, status.startedAt) >= SOS_LIVE_REPAIR_MS;
+}
+
 function scheduleFixRecovery(userId: string, sosId: string, generation: number) {
-  if (Platform.OS !== 'android' || generation !== lifecycleGeneration || !status) return;
+  if ((Platform.OS !== 'android' && Platform.OS !== 'ios') || generation !== lifecycleGeneration || !status) return;
   const untilDue = (status.lastFixAt ?? status.startedAt) + SOS_LIVE_FIX_RECOVERY_MS - Date.now();
   fixRecoveryTimer = setTimeout(async () => {
     fixRecoveryTimer = null;
     if (generation !== lifecycleGeneration || !status) return;
-    if (Date.now() - (status.lastFixAt ?? status.startedAt) >= SOS_LIVE_FIX_RECOVERY_MS &&
-        (AppState.currentState === 'active' || status.mode === 'background')) {
-      await requestCurrentFix(userId, sosId, generation);
+    try {
+      if (needsVisibleRepair()) {
+        await SOSLiveLocationService.restore(userId, sosId, true);
+      } else if (Date.now() - (status.lastFixAt ?? status.startedAt) >= SOS_LIVE_FIX_RECOVERY_MS &&
+          (AppState.currentState === 'active' || (Platform.OS === 'android' && status.mode === 'background'))) {
+        await requestCurrentFix(userId, sosId, generation);
+      }
+    } catch {
+      console.warn('[SafeMeLink SOS] LIVE_LOCATION_RECOVERY_UNVERIFIED');
+    } finally {
+      scheduleFixRecovery(userId, sosId, generation);
     }
-    scheduleFixRecovery(userId, sosId, generation);
   }, untilDue > 0 ? Math.min(untilDue, SOS_LIVE_FIX_RECOVERY_MS) : SOS_LIVE_FIX_RECOVERY_MS);
 }
 
@@ -274,19 +288,20 @@ const stopTracking = async (userId?: string, clearSnapshot = true) => {
   if (owner) console.info('[SafeMeLink SOS] LIVE_LOCATION_STOPPED');
 };
 
-const startTracking = async (userId: string, sosId: string, request: number, verifiedRestore = false) => {
+const startTracking = async (userId: string, sosId: string, request: number, verifiedRestore = false, repair = false) => {
   if (activeOwner?.userId === userId && activeOwner.sosId === sosId) {
     const backgroundRunning = await Location.hasStartedLocationUpdatesAsync(
       SOS_LIVE_LOCATION_TASK,
     ).catch(() => false);
+    if (repair && !needsVisibleRepair()) return;
     const stalled = status && Date.now() - Math.max(lastStreamFixAt, status.startedAt) > SOS_GPS_SILENCE_MS;
     const repairOnResume = Platform.OS === 'android' && AppState.currentState === 'active' && stalled;
-    if (backgroundRunning && !repairOnResume && !(backgroundTaskNeedsPromotion && canStartVisibleService())) {
+    if (!repair && backgroundRunning && !repairOnResume && !(backgroundTaskNeedsPromotion && canStartVisibleService())) {
       updateStatus(userId, sosId, { mode: 'background' });
       return;
     }
     const permission = await Location.getBackgroundPermissionsAsync().catch(() => null);
-    if (foregroundSubscription && permission?.status !== 'granted' && !canStartVisibleService()) return;
+    if (!repair && foregroundSubscription && permission?.status !== 'granted' && !canStartVisibleService()) return;
   }
   if (request !== lifecycleRequest) return;
   // A fresh JS runtime may inherit a working native location service. Tearing
@@ -296,7 +311,8 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
       SOS_LIVE_LOCATION_TASK,
     ).catch(() => false);
   if (request !== lifecycleRequest) return;
-  if (!resumeNative) await stopTracking(activeOwner?.userId);
+  if (repair && !needsVisibleRepair()) return;
+  if (!resumeNative) await stopTracking(activeOwner?.userId, !repair);
   if (request !== lifecycleRequest) return;
   try {
     stoppedUsers.delete(userId);
@@ -412,12 +428,12 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
   }
 };
 
-function queueTrackingStart(userId: string, sosId: string, verifiedRestore = false) {
+function queueTrackingStart(userId: string, sosId: string, verifiedRestore = false, repair = false) {
   desiredOwner = { userId, sosId };
   const request = ++lifecycleRequest;
   if (activeOwner?.userId !== userId || activeOwner.sosId !== sosId) invalidatePublication();
   return enqueueLifecycleOperation(async () => {
-    if (request === lifecycleRequest) await startTracking(userId, sosId, request, verifiedRestore);
+    if (request === lifecycleRequest) await startTracking(userId, sosId, request, verifiedRestore, repair);
   });
 }
 
@@ -426,14 +442,22 @@ export const SOSLiveLocationService = {
     return queueTrackingStart(userId, sosId);
   },
 
-  async restore(userId: string, sosId: string) {
+  async restore(userId: string, sosId: string, repair = false) {
     const request = lifecycleRequest;
     const stored = await SOSLiveLocationStorage.get(userId);
     if (stored?.sosId !== sosId || request !== lifecycleRequest || stoppedUsers.has(userId)) return;
-    const state = await SOSLifecycleRepository.getStatus(sosId);
+    const cancellation = new AbortController();
+    const timeout = setTimeout(() => cancellation.abort(), 12_000);
+    const state = await Promise.race([
+      SOSLifecycleRepository.getStatus(sosId, cancellation.signal),
+      new Promise<never>((_, reject) => {
+        cancellation.signal.addEventListener('abort', () => reject(new Error('SOS verification timeout')), { once: true });
+      }),
+    ]).finally(() => clearTimeout(timeout));
+    if (cancellation.signal.aborted) return;
     const session = await AuthService.getSession();
     if (request !== lifecycleRequest || session?.user.id !== userId || state.sos_id !== sosId || state.is_owner !== true) return;
-    if (state.sos_status === 'open' || state.sos_status === 'accepted') await queueTrackingStart(userId, sosId, true);
+    if (state.sos_status === 'open' || state.sos_status === 'accepted') await queueTrackingStart(userId, sosId, true, repair);
     else if (state.sos_status === 'closed' || state.sos_status === 'cancelled') await this.stop(userId);
   },
 

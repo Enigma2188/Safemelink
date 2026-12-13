@@ -40,6 +40,66 @@ function fixture() {
     row: value => { row = { ...row, ...value }; }, get now() { return now; } };
 }
 const cases = [
+  ['a transport ignoring abort cannot block later detail reads', async () => {
+    const source = fs.readFileSync('backend/repositories/ReceivedSOSRepository.ts', 'utf8');
+    const exports = {};
+    let expire, signal, calls = 0, release;
+    const client = { rpc: () => ({ abortSignal: value => {
+      signal = value;
+      return { single: () => ++calls === 1 ? new Promise(resolve => { release = resolve; })
+        : Promise.resolve({ data: { sos_id: OTHER } }) };
+    } }) };
+    vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
+      module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+    } }).outputText, {
+      exports, AbortController, setTimeout: (callback, ms) => {
+        assert.equal(ms, 12000); expire = callback; return 1;
+      }, clearTimeout: () => { expire = null; },
+      require: () => ({ SOSLifecycleRepository: {}, requireSupabaseClient: () => client }),
+    });
+    const first = exports.ReceivedSOSRepository.getById(ID);
+    expire();
+    await assert.rejects(first, { name: 'ReceivedSOSRequestTimeoutError' });
+    assert.ok(signal.aborted);
+    const fresh = await exports.ReceivedSOSRepository.getById(OTHER);
+    release({ data: { sos_id: ID } }); await flush();
+    assert.equal(fresh.sos_id, OTHER);
+    assert.equal(expire, null);
+  }],
+  ['authorized four-hour session keeps a bounded trace, handles GPS loss and clears on close', async () => {
+    const f = fixture();
+    f.controller.configure({ userId: 'A', sosId: ID }); await flush();
+    f.controller.openLiveMap();
+    for (let i = 0; i < 2880; i++) {
+      if (i % 6 === 0) f.row({latitude:1 + i * 0.000001,location_updated_at:new Date(f.now).toISOString()});
+      await f.advance(5000);
+      assert.equal(f.state.kind,'active');
+      assert.ok(f.state.trail.length <= 30);
+    }
+    assert.equal(f.state.trail.length,30);
+    const before = f.state.selection.position;
+    f.row({latitude:null,longitude:null}); await f.advance(125000);
+    assert.equal(f.state.selection.position, before);
+    assert.equal(f.state.trail.length,0);
+    assert.match(f.exports.describePositionAge(before.observedAt, f.now), /obsoleta/);
+    f.row({latitude:3,longitude:4,location_updated_at:new Date(f.now).toISOString()});
+    await f.advance(5000); assert.equal(f.state.trail.length,1);
+    assert.equal(f.state.selection.position.latitude,3);
+    f.status('cancelled'); await f.advance(5000);
+    assert.equal(f.state.kind,'terminal'); assert.equal(f.state.trail,undefined);
+    assert.equal(f.state.selection.position,null); assert.equal(f.timers,0);
+  }],
+  ['trace never crosses an account, event, or transport failure', async () => {
+    const f = fixture();
+    f.controller.configure({ userId:'A',sosId:ID }); await flush(); f.controller.openLiveMap();
+    f.row({latitude:3,location_updated_at:new Date(f.now).toISOString()}); await f.advance(5000);
+    assert.equal(f.state.trail.length,2);
+    f.fail(new Error('offline')); await f.advance(5000);
+    assert.equal(f.state.trail,undefined); assert.equal(f.state.selection.position,null);
+    f.fail(null); await f.advance(15000); assert.equal(f.state.trail.length,0);
+    f.controller.openLiveMap(); f.controller.configure({userId:'B',sosId:OTHER}); await flush();
+    assert.equal(f.state.trail.length,0); f.controller.configure(null);
+  }],
   ...['android', 'ios'].map(platform => [platform + ' screen: focus/background/account guards and stale navigator callback', async () => {
     const f = fixture(), values = [], refs = [], effects = [], urls = [];
     let stateIndex = 0, refIndex = 0, effectIndex = 0, focused = true, user = 'A', currentSOS = ID, appListener;

@@ -27,7 +27,8 @@ function testAndroidConsumer() {
 async function testProvider() {
   const timers = new Map(), listeners = new Set(), slots = [];
   let cursor, effects, reads = 0, stops = 0, starts = 0, timerId = 0;
-  let resolveRead, rejectRead;
+  let resolveRead, rejectRead, context;
+  const writes = [];
   const auth = {session: null, isInitializing: true, isOffline: false};
   const app = {currentState: 'background', addEventListener(_, fn) {
     listeners.add(fn); return {remove: () => listeners.delete(fn)};
@@ -52,7 +53,7 @@ async function testProvider() {
     '@/backend/auth/AuthProvider': {useAuth: () => auth},
     '@/backend/errors/BackendError': {BackendError: Error},
     '@/backend/repositories/SOSNetworkPresenceRepository': {
-      SOSNetworkPresenceTimeoutError: Error, SOSNetworkPresenceRepository: {getPreference() {
+      SOSNetworkPresenceTimeoutError: Error, SOSNetworkPresenceRepository: {async updatePreference(value) {writes.push(value); return value;}, getPreference() {
         reads++; return new Promise((ok,fail) => {resolveRead = ok; rejectRead = fail;});
       }},
     },
@@ -61,6 +62,7 @@ async function testProvider() {
       SOSNetworkPermissionError: Error, SOSNetworkBackgroundUnavailableError: Error,
       SOSNetworkLocationTimeoutError: Error, SOSNetworkLocationServicesDisabledError: Error,
       SOSNetworkPresenceService: {
+        requestPermissions: async () => ({}),
         stopBackgroundUpdates: async () => {stops++;},
         startBackgroundUpdates: async () => {starts++;},
         publishForegroundPresence: async () => true,
@@ -78,7 +80,7 @@ async function testProvider() {
   });
   async function render() {
     cursor = 0; effects = [];
-    exports.SOSNetworkPresenceProvider({}); effects.forEach(run => run());
+    context = exports.SOSNetworkPresenceProvider({}).value; effects.forEach(run => run());
     for (let i=0; i<10; i++) await Promise.resolve();
   }
   await render();
@@ -96,6 +98,17 @@ async function testProvider() {
   auth.isOffline = false; await render();
   resolveRead(false); await render(); await render();
   assert.ok(stops > 0, 'confirmed OFF is honored');
+  await context.setEnabled(true); await render(); await render();
+  assert.equal(context.enabled, true);
+  await context.setEnabled(false); await render(); await render();
+  assert.equal(context.enabled, false);
+  assert.equal(context.status, 'off');
+  const pausedStarts = starts;
+  for (const state of ['background', 'active']) {
+    app.currentState = state; listeners.forEach(fn => fn(state)); await render();
+  }
+  assert.equal(starts, pausedStarts, 'resume cannot override pause');
+  assert.deepEqual(writes, [true, false]);
   const before = stops;
   auth.session = {user:{id:'B'}}; await render(); await render();
   assert.ok(stops > before, 'account switch stops the old registration');

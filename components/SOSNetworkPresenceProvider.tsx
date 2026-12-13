@@ -47,7 +47,7 @@ type SOSNetworkContextValue = {
 };
 
 const SOSNetworkContext = createContext<SOSNetworkContextValue | undefined>(undefined);
-const FOREGROUND_REFRESH_MS = 10 * 60 * 1_000;
+const FOREGROUND_REFRESH_MS = 5 * 60 * 1_000;
 
 const userMessageForError = (error: unknown) => {
   if (error instanceof SOSNetworkPermissionError) {
@@ -198,6 +198,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
     const isOperationCurrent = () =>
       isCurrent &&
+      !isSaving &&
       appState === 'active' &&
       shouldRun &&
       activeUserIdRef.current === expectedUserId;
@@ -223,7 +224,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
       let backgroundError: unknown = null;
       try {
         try {
-          await SOSNetworkPresenceService.startBackgroundUpdates();
+          await SOSNetworkPresenceService.startBackgroundUpdates(expectedUserId);
         } catch (startError: unknown) {
           backgroundError = startError;
         }
@@ -239,7 +240,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
           if (!isOperationCurrent()) {
             return;
           }
-          consecutiveFailures = published ? 0 : consecutiveFailures + 1;
+          consecutiveFailures = published && !backgroundError ? 0 : consecutiveFailures + 1;
           if (!published) {
             setStatus('position_unconfirmed');
             setMessage('Posizione per la Rete SOS non aggiornata. SafeMeLink riproverà automaticamente.');
@@ -306,7 +307,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
       clearRefresh();
       subscription.remove();
     };
-  }, [enabled, isInitializing, isOffline, loadedUserId, userId]);
+  }, [enabled, isInitializing, isOffline, isSaving, loadedUserId, userId]);
 
   const setEnabled = useCallback(
     (nextEnabled: boolean) => {
@@ -328,7 +329,9 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.updatePreference(true);
+          if (!(await SOSNetworkPresenceRepository.updatePreference(true))) {
+            throw new Error('Attivazione non confermata.');
+          }
           console.info('[SafeMeLink Rete SOS] SOS_NETWORK_OPT_IN_ENABLED');
           if (activeUserIdRef.current !== expectedUserId) {
             await SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
@@ -351,11 +354,13 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.updatePreference(false);
+          if (await SOSNetworkPresenceRepository.updatePreference(false)) {
+            throw new Error('Pausa non confermata.');
+          }
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.deactivatePresence();
+          // updatePreference(false) also deactivates presence atomically.
           await SOSNetworkLocationStorage.clear(expectedUserId).catch(() => undefined);
           if (activeUserIdRef.current !== expectedUserId) {
             return;
@@ -363,7 +368,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
           setEnabledState(false);
           setLoadedUserId(expectedUserId);
           setStatus('off');
-          setMessage('Disponibilità alla rete SOS disattivata.');
+          setMessage(stopError ? 'Avvisi dei vicini sospesi. Arresto GPS da verificare.' : 'Non disturbare per i vicini. Premi ATTIVA per riprendere.');
           if (stopError) {
             console.warn('[SafeMeLink Rete SOS] Arresto task non confermato.', {
               category: stopError instanceof Error ? stopError.name : 'unknown',

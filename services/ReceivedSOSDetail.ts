@@ -40,6 +40,7 @@ export type ReceivedDetailState = {
   sos: ReceivedSOSDetail | null;
   lifecycle: SOSLifecycleState | null;
   selection: PositionSelection;
+  trail?: ReceivedPosition[];
   refreshedAt: number | null;
   accepting: boolean;
 };
@@ -65,6 +66,8 @@ export class ReceivedSOSDetailController {
   private pendingRefresh = false;
   private halted = false;
   private watchingMap = false;
+  // Session only. Never expose points while revalidating the recipient.
+  private trail: ReceivedPosition[] = [];
   private position: ReceivedPosition | null = null;
   private state: ReceivedDetailState = empty(null, 'paused');
   constructor(private readonly publish: (state: ReceivedDetailState) => void,
@@ -74,11 +77,16 @@ export class ReceivedSOSDetailController {
       accept: SOSLifecycleService.accept,
       now: () => Date.now(),
     }) {}
-  private emit(state: ReceivedDetailState) { this.state = state; this.publish(state); }
+  private emit(state: ReceivedDetailState) {
+    if (state.kind !== 'active' && state.kind !== 'loading') this.trail = [];
+    this.state = state;
+    this.publish(state);
+  }
   private cancelTimer() { if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
   configure(context: Context | null) {
     this.generation++; this.cancelTimer(); this.context = context; this.position = null; this.halted = false;
     this.watchingMap = false;
+    this.trail = [];
     this.pendingRefresh = !!context;
     this.emit(empty(context, context ? 'loading' : 'paused'));
     if (context) void this.refresh();
@@ -119,12 +127,30 @@ export class ReceivedSOSDetailController {
     const refreshedAt = this.dependencies.now();
     const selection = selectReceivedPosition(this.position, sos, refreshedAt);
     this.position = selection.position;
+    if (this.watchingMap) this.recordPoint(selection, refreshedAt);
     this.emit({ context, kind: 'active', sos, lifecycle: { ...lifecycle, sos_status: sos.sos_status },
-      selection, refreshedAt, accepting: false });
+      selection, refreshedAt, accepting: false, trail: this.trail });
+  }
+  private recordPoint(selection: PositionSelection, now: number) {
+    const point = selection.position;
+    const time = point?.observedAt ? Date.parse(point.observedAt) : NaN;
+    if (!point || !Number.isFinite(time) || time > now || now - time >= POSITION_STALE_AFTER_MS ||
+        (selection.issue && selection.issue !== 'unchanged')) {
+      this.trail = [];
+      return;
+    }
+    const last = this.trail[this.trail.length - 1];
+    if (last?.observedAt) {
+      const gap = time - Date.parse(last.observedAt);
+      if (gap <= 0) return;
+      if (gap >= POSITION_STALE_AFTER_MS) this.trail = [];
+    }
+    this.trail = [...this.trail.slice(-29), point];
   }
   openLiveMap() {
     if (!this.context || this.state.kind !== 'active' || this.watchingMap) return;
     this.watchingMap = true;
+    this.recordPoint(this.state.selection, this.dependencies.now());
     if (this.timer !== null) {
       this.cancelTimer();
       this.scheduleRefresh();

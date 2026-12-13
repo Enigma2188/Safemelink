@@ -13,6 +13,8 @@ import { SOSNetworkLocationStorage } from '@/storage/SOSNetworkLocationStorage';
 export const SOS_NETWORK_LOCATION_TASK = 'SAFEMELINK_SOS_NETWORK_LOCATION';
 export const SOS_NETWORK_MAX_ACCURACY_METERS = 100;
 const BACKGROUND_UPDATE_INTERVAL_MS = 10 * 60 * 1_000;
+const ANDROID_INTERVAL_MS = 5 * 60 * 1_000;
+let lastRecovery: { user: string; at: number } | null = null;
 const BACKGROUND_UPDATE_DISTANCE_METERS = 100;
 const FOREGROUND_LOCATION_TIMEOUT_MS = 20_000;
 
@@ -175,7 +177,7 @@ export const SOSNetworkPresenceService = {
     return foreground.status === 'granted' && background.status === 'granted';
   },
 
-  startBackgroundUpdates() {
+  startBackgroundUpdates(expectedUserId?: string) {
     const generation = ++lifecycleGeneration;
     presenceStopped = false;
     return enqueueLifecycle(async () => {
@@ -198,8 +200,15 @@ export const SOSNetworkPresenceService = {
         const existing = await TaskManager.getTaskOptionsAsync<Location.LocationTaskOptions | null>(
           SOS_NETWORK_LOCATION_TASK,
         );
-        if (existing?.distanceInterval === 0 && existing.deferredUpdatesDistance === 0 &&
-            existing.timeInterval === BACKGROUND_UPDATE_INTERVAL_MS && existing.deferredUpdatesInterval === 0) return;
+        // Android can retain a registered task even when fixes stop arriving.
+        const cached = expectedUserId
+          ? await SOSNetworkLocationStorage.get(expectedUserId).catch(() => null)
+          : null;
+        if (!current()) return;
+        const age = cached ? Date.now() - Date.parse(cached.observedAt) : Infinity;
+        const needsRenewal = expectedUserId && !(age >= -120_000 && age < 15 * 60_000);
+        if (!needsRenewal && existing?.distanceInterval === 0 && existing.deferredUpdatesDistance === 0 &&
+            existing.timeInterval === ANDROID_INTERVAL_MS && existing.deferredUpdatesInterval === 0) return;
       }
 
       if (!current()) return;
@@ -207,7 +216,7 @@ export const SOSNetworkPresenceService = {
         accuracy: Location.Accuracy.Balanced,
         activityType: Location.ActivityType.Other,
         distanceInterval: android ? 0 : BACKGROUND_UPDATE_DISTANCE_METERS,
-        timeInterval: BACKGROUND_UPDATE_INTERVAL_MS,
+        timeInterval: android ? ANDROID_INTERVAL_MS : BACKGROUND_UPDATE_INTERVAL_MS,
         deferredUpdatesDistance: android ? 0 : BACKGROUND_UPDATE_DISTANCE_METERS,
         deferredUpdatesInterval: android ? 0 : BACKGROUND_UPDATE_INTERVAL_MS,
         pausesUpdatesAutomatically: true,
@@ -236,20 +245,35 @@ export const SOSNetworkPresenceService = {
     });
   },
 
-  publishForegroundPresence(expectedUserId: string): Promise<boolean> {
+  async recoverBackgroundFix(expectedUserId: string) {
+    const generation = lifecycleGeneration;
+    const current = () => !presenceStopped && generation === lifecycleGeneration;
+    if (Platform.OS !== 'android' || !current() || publicationInFlight) return false;
+    const now = Date.now();
+    if (lastRecovery?.user === expectedUserId && now >= lastRecovery.at &&
+        now - lastRecovery.at < 240_000) return false;
+    lastRecovery = { user: expectedUserId, at: now };
+    if (!(await this.hasRequiredPermissions()) || !current() ||
+        !(await SOSNetworkPresenceRepository.getPreference()) || !current() ||
+        (await getSOSSessionWithTimeout())?.user.id !== expectedUserId || !current() ||
+        publicationInFlight) return false;
+    return this.publishForegroundPresence(expectedUserId, 'background');
+  },
+
+  publishForegroundPresence(expectedUserId: string, source: SOSNetworkPresenceSource = 'foreground'): Promise<boolean> {
     if (publicationInFlight) {
       if (publicationInFlight.userId === expectedUserId) {
         return publicationInFlight.promise;
       }
       return publicationInFlight.promise
         .catch(() => false)
-        .then(() => this.publishForegroundPresence(expectedUserId));
+        .then(() => this.publishForegroundPresence(expectedUserId, source));
     }
 
     const generation = lifecycleGeneration;
     const request = (async () => {
       console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PRESENCE_ATTEMPT', {
-        source: 'foreground',
+        source,
       });
       const foreground = await Location.getForegroundPermissionsAsync();
       if (foreground.status !== 'granted') {
@@ -262,6 +286,7 @@ export const SOSNetworkPresenceService = {
         throw new SOSNetworkLocationServicesDisabledError();
       }
 
+      if (presenceStopped || generation !== lifecycleGeneration) return false;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       let location: Location.LocationObject;
       try {
@@ -280,11 +305,12 @@ export const SOSNetworkPresenceService = {
         }
       }
       try {
-        return await publishLocation(location, 'foreground', expectedUserId, generation);
+        if (source === 'background' && location.timestamp < Date.now() - 60_000) return false;
+        return await publishLocation(location, source, expectedUserId, generation);
       } catch (error: unknown) {
         console.warn('[SafeMeLink Rete SOS] SOS_NETWORK_PRESENCE_FAILURE', {
           category: error instanceof Error ? error.name : 'unknown',
-          source: 'foreground',
+          source,
         });
         throw error;
       }

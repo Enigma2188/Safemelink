@@ -27,11 +27,6 @@ TaskManager.defineTask<BackgroundLocationTaskData>(
       (latest, location) => (!latest || location.timestamp > latest.timestamp ? location : latest),
       null,
     );
-    if (!latestLocation) {
-      console.info('[SafeMeLink Rete SOS] Aggiornamento background senza posizione.');
-      return;
-    }
-
     try {
       console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PRESENCE_ATTEMPT', {
         source: 'background',
@@ -42,10 +37,13 @@ TaskManager.defineTask<BackgroundLocationTaskData>(
         return;
       }
 
+      const expectedUserId = session.user.id;
       if ((session.expires_at ?? 0) * 1_000 <= Date.now() + 60_000) {
         session = await AuthService.refreshSession();
       }
-      if (!session) {
+      if (session?.user.id !== expectedUserId) return;
+      if (!latestLocation) {
+        await SOSNetworkPresenceService.recoverBackgroundFix(expectedUserId);
         return;
       }
 
