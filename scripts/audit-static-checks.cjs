@@ -965,10 +965,10 @@ check('Active SOS live location is owner-scoped, bounded and hidden after termin
   assert.match(sosDeliveryLiveMigration, /target\.status in \('open', 'accepted'\)/);
   assert.match(sosDeliveryLiveMigration, /and \(access\.trusted or access\.nearby\)/);
   assert.match(sosDeliveryLiveMigration, /target\.status in \('open', 'accepted'\)/);
-  assert.match(sosLiveLocationService, /SOS_LIVE_MOVING_INTERVAL_MS = 20_000/);
-  assert.match(sosLiveLocationService, /SOS_LIVE_STILL_INTERVAL_MS = 90_000/);
+  assert.match(sosLiveLocationService, /SOS_LIVE_MOVING_INTERVAL_MS = 10_000/);
+  assert.match(sosLiveLocationService, /SOS_LIVE_STILL_INTERVAL_MS = 30_000/);
   assert.match(sosLiveLocationService, /SOS_LIVE_MOVING_SPEED_MPS = 1/);
-  assert.match(sosLiveLocationService, /SOS_LIVE_MIN_DISTANCE_METERS = 25/);
+  assert.match(sosLiveLocationService, /SOS_LIVE_MIN_DISTANCE_METERS = 12/);
   assert.match(sosLiveLocationService, /Location\.watchPositionAsync/);
   assert.match(sosLiveLocationService, /Location\.startLocationUpdatesAsync/);
   assert.match(sosLiveLocationService, /foregroundSubscription\?\.remove\(\)/);
@@ -1282,15 +1282,16 @@ check('Fresh-user and trusted-contact forms keep keyboard-visible stable scroll 
 });
 
 check('SOS activation supersedes preventive safety timers', () => {
-  const startCountdownStart = homeScreen.indexOf(
+  const countdownSource = homeScreen.replace(/\r\n/g, '\n');
+  const startCountdownStart = countdownSource.indexOf(
     'const startSOSCountdown = useCallback(',
   );
-  const startCountdownEnd = homeScreen.indexOf('\n\n  useEffect(', startCountdownStart);
+  const startCountdownEnd = countdownSource.indexOf('\n\n  useEffect(', startCountdownStart);
   assert.ok(
     startCountdownStart >= 0 && startCountdownEnd > startCountdownStart,
     'SOS countdown callback not found.',
   );
-  const startCountdown = homeScreen.slice(startCountdownStart, startCountdownEnd);
+  const startCountdown = countdownSource.slice(startCountdownStart, startCountdownEnd);
   assert.match(startCountdown, /setCheckpointStatus\('idle'\)/);
   assert.match(startCountdown, /goHomeEstimateGenerationRef\.current \+= 1/);
   assert.match(startCountdown, /setGoHomeStatus\('idle'\)/);

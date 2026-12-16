@@ -1,6 +1,7 @@
+import NativeReceivedSOSScreen from '@/screens/NativeReceivedSOSScreen';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useAuth } from '@/backend/auth/AuthProvider';
 import { ReceivedSOSRepository } from '@/backend/repositories/ReceivedSOSRepository';
@@ -32,6 +33,10 @@ const formatLocationFreshness = (updatedAt: string | null) => {
 };
 
 export default function ReceivedSOSScreen() {
+  return Platform.OS === 'ios' ? <NativeReceivedSOSScreen /> : <LegacyReceivedSOSScreen />;
+}
+
+function LegacyReceivedSOSScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const router = useRouter();
   const { session, isInitializing } = useAuth();

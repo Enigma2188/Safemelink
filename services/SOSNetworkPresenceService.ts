@@ -1,9 +1,9 @@
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
-import { AuthService } from '@/backend/auth/AuthService';
+import { getSOSSessionWithTimeout } from '@/services/SOSSessionTimeout';
 import {
   SOSNetworkPresenceRepository,
   type SOSNetworkPresenceSource,
@@ -60,13 +60,23 @@ export type SOSNetworkNotificationPermissionState = {
   canAskAgain: boolean;
 };
 
+let epoch = 0;
 let publicationInFlight: { userId: string; promise: Promise<boolean> } | null = null;
 
 const publishLocation = async (
   location: Location.LocationObject,
   source: SOSNetworkPresenceSource,
   expectedUserId: string,
+  generation = epoch,
 ) => {
+  const valid = () => generation === epoch && (Platform.OS !== 'ios' ||
+    (source === 'foreground' && AppState.currentState === 'active'));
+  if (!valid()) return false;
+  const { latitude, longitude } = location.coords;
+  const age = Date.now() - location.timestamp;
+  if (!Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+      !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+      !Number.isFinite(age) || age < -120000 || age > 600000) return false;
   const accuracy = location.coords.accuracy;
   if (
     accuracy === null ||
@@ -81,8 +91,8 @@ const publishLocation = async (
     return false;
   }
 
-  const session = await AuthService.getSession();
-  if (session?.user.id !== expectedUserId) {
+  const session = await getSOSSessionWithTimeout();
+  if (!valid() || session?.user.id !== expectedUserId) {
     console.info('[SafeMeLink Rete SOS] Pubblicazione obsoleta ignorata.', {
       category: 'account_changed',
       source,
@@ -97,6 +107,7 @@ const publishLocation = async (
     observedAt: new Date(location.timestamp).toISOString(),
     source,
   });
+  if (!valid() || (await getSOSSessionWithTimeout())?.user.id !== expectedUserId || !valid()) return false;
   await SOSNetworkLocationStorage.save(expectedUserId, {
     latitude: location.coords.latitude,
     longitude: location.coords.longitude,
@@ -204,6 +215,7 @@ export const SOSNetworkPresenceService = {
   },
 
   async stopBackgroundUpdates() {
+    epoch++;
     if (await Location.hasStartedLocationUpdatesAsync(SOS_NETWORK_LOCATION_TASK)) {
       await Location.stopLocationUpdatesAsync(SOS_NETWORK_LOCATION_TASK);
     }
@@ -219,6 +231,7 @@ export const SOSNetworkPresenceService = {
         .then(() => this.publishForegroundPresence(expectedUserId));
     }
 
+    const generation = epoch;
     const request = (async () => {
       console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PRESENCE_ATTEMPT', {
         source: 'foreground',
@@ -252,7 +265,7 @@ export const SOSNetworkPresenceService = {
         }
       }
       try {
-        return await publishLocation(location, 'foreground', expectedUserId);
+        return await publishLocation(location, 'foreground', expectedUserId, generation);
       } catch (error: unknown) {
         console.warn('[SafeMeLink Rete SOS] SOS_NETWORK_PRESENCE_FAILURE', {
           category: error instanceof Error ? error.name : 'unknown',

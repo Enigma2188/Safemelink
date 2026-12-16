@@ -17,6 +17,10 @@ function fixture() {
   const sms = new Set();
   const identities = [];
   const modules = {
+    '@/services/IOSCanonicalSOSGate': { isIOSCanonicalSOSEnabled: () => false },
+    '@/services/IOSCanonicalSOSService': { IOSCanonicalSOSService: {
+      complete: async () => { throw new Error('Dormant iOS V2 must not execute in legacy recovery'); },
+    } },
     '@/services/ContactsService': { ContactsService: { list: async () => [], listCached: async () => [] } },
     '@/services/LocationService': { LocationService: { getCurrentLocation: async () => {
       gpsReads += 1; if (!location) throw new Error('GPS unavailable'); return location;

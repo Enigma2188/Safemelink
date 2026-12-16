@@ -12,6 +12,9 @@
       "bundleIdentifier": "com.tiziano.safemelink",
       "supportsTablet": true,
       "infoPlist": {
+        "LSApplicationQueriesSchemes": [
+          "sms"
+        ],
         "NSLocationWhenInUseUsageDescription": "SafeMeLink usa la posizione per il Radar, gli SOS e le richieste di aiuto nelle vicinanze.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "SafeMeLink usa la posizione in background solo mentre un SOS attivo richiede aggiornamenti live per i destinatari autorizzati.",
         "NSLocationAlwaysUsageDescription": "SafeMeLink usa la posizione in background solo mentre un SOS attivo richiede aggiornamenti live per i destinatari autorizzati.",

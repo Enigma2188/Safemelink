@@ -23,7 +23,7 @@ assert.match(service, /requestBackgroundPermissionsAsync/);
 assert.match(service, /backgroundPermission\.canAskAgain/);
 assert.match(service, /Platform\.OS === 'ios'/);
 assert.match(service, /showsBackgroundLocationIndicator: true/);
-assert.match(service, /foregroundService:/);
+assert.match(service, /if \(canStartVisibleService\(\)\) \{\s*options\.foregroundService =/);
 assert.match(service, /Location\.watchPositionAsync/);
 assert.match(service, /Location\.stopLocationUpdatesAsync\(SOS_LIVE_LOCATION_TASK\)/);
 assert.doesNotMatch(service, /setInterval\(/);

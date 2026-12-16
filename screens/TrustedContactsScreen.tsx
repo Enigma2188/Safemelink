@@ -1,3 +1,4 @@
+import { MAX_TRUSTED_CONTACTS, TRUSTED_CONTACT_LIMIT_MESSAGE } from '@/services/TrustedContactLimit';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -224,7 +225,12 @@ export function TrustedContactsScreen() {
     setEditingId(null);
   };
 
+  const limitReached = contacts.length >= MAX_TRUSTED_CONTACTS;
   const saveContact = async () => {
+    if (!editingId && limitReached) {
+      Alert.alert('Contatti fidati', TRUSTED_CONTACT_LIMIT_MESSAGE);
+      return;
+    }
     const actionUserId = userId;
 
     if (contactActionInFlightRef.current) {
@@ -633,7 +639,8 @@ export function TrustedContactsScreen() {
       keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
       keyboardShouldPersistTaps="handled">
       <View style={styles.header}>
-        <Text style={styles.title}>Contatti fidati</Text>
+        <Text style={styles.title}>Contatti fidati · {contacts.length}/{MAX_TRUSTED_CONTACTS}</Text>
+        {limitReached && <Text style={{ color: '#FFD18C' }}>{TRUSTED_CONTACT_LIMIT_MESSAGE}</Text>}
         <Text style={styles.subtitle}>
           La tua cerchia personale, separata dalla rete generale SafeMeLink.
         </Text>

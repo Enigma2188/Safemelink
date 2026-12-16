@@ -4,6 +4,7 @@ import { TrustedLinksRepository } from '@/backend/repositories/TrustedLinksRepos
 import type { TrustedContact } from '@/services/ContactsService';
 import { getPhoneIdentityKey } from '@/services/PhoneIdentity';
 import { ContactsStorage } from '@/storage/ContactsStorage';
+import { assertTrustedContactCapacity } from '@/services/TrustedContactLimit';
 
 export type TrustedLinkRequest = Awaited<
   ReturnType<typeof TrustedLinksRepository.listRequests>
@@ -174,6 +175,7 @@ export const TrustedLinksService = {
     console.log('[TrustedLinks] sincronizzazione avviata');
 
     try {
+      assertTrustedContactCapacity((await TrustedContactsRepository.listOwn()).length);
       await TrustedLinksRepository.createRequest(publicCode.trim().toUpperCase());
       console.log('[TrustedLinks] richiesta inviata');
     } catch (error) {
@@ -195,9 +197,11 @@ export const TrustedLinksService = {
     console.log('[TrustedLinks] sincronizzazione avviata');
 
     try {
+      const contactsBefore = accept ? await TrustedContactsRepository.listOwn() : [];
+      if (accept) assertTrustedContactCapacity(contactsBefore.length);
       const linkedProfilesBefore = accept
         ? new Set(
-            (await TrustedContactsRepository.listOwn())
+            contactsBefore
               .map((contact) => contact.linked_profile_id)
               .filter((profileId): profileId is string => Boolean(profileId)),
           )

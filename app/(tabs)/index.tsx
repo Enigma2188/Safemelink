@@ -41,6 +41,11 @@ import {
   type SOSEvent,
   type SOSTerminalStatus,
 } from '@/services/SOSService';
+import { isIOSCanonicalSOSEnabled } from '@/services/IOSCanonicalSOSGate';
+import { IOSCanonicalSOSService } from '@/services/IOSCanonicalSOSService';
+import { isIOSWatchdogEnabled } from '@/services/IOSWatchdogGate';
+import { IOSWatchdogRuntime } from '@/services/IOSWatchdogRuntime';
+import { IOSWatchdogPanel } from '@/components/IOSWatchdogPanel';
 import { CheckpointStorage } from '@/storage/CheckpointStorage';
 import {
   GoHomeStorage,
@@ -577,7 +582,14 @@ export default function HomeScreen() {
     if (source === 'manual' && activeUserIdRef.current) {
       const actionUserId = activeUserIdRef.current;
       const deadline = new Date(countdownExpiresAtRef.current).toISOString();
-      const arm = SafetyExpirationService.startManual(actionUserId, deadline);
+      const arm = isIOSCanonicalSOSEnabled()
+        ? IOSCanonicalSOSService.prepareNewEmergency(actionUserId).then(() => {
+          if (activeUserIdRef.current !== actionUserId || statusRef.current !== 'countdown') {
+            throw new Error('Avvio SOS V2 annullato o account cambiato.');
+          }
+          return SafetyExpirationService.startManual(actionUserId, deadline);
+        })
+        : SafetyExpirationService.startManual(actionUserId, deadline);
       manualArmRef.current = arm;
       void arm.catch(() => {
         reportSafetyError('manual_arm');
@@ -680,6 +692,14 @@ export default function HomeScreen() {
     }
 
     try {
+      if (isIOSCanonicalSOSEnabled() && !isOffline) {
+        // Lost-response recovery uses the persisted operation, never a legacy INSERT.
+        await IOSCanonicalSOSService.recover(loadUserId);
+      }
+      if (isIOSWatchdogEnabled() && !isOffline) {
+        // Foreground/cold-start reconciliation only. Never run the server worker locally.
+        await IOSWatchdogRuntime.recover(loadUserId);
+      }
       const [
         storedContacts,
         storedEvents,
@@ -2234,7 +2254,9 @@ export default function HomeScreen() {
       if (eventToFinish.remoteSosId) {
         console.info('[SafeMeLink SOS] Aggiornamento stato remoto avviato.');
         const remoteState =
-          terminalStatus === 'closed'
+          Platform.OS === 'ios' && eventToFinish.canonicalV2
+            ? { sos_status: (await IOSCanonicalSOSService.finish(actionUserId, eventToFinish.remoteSosId, terminalStatus)).status }
+            : terminalStatus === 'closed'
             ? await SOSLifecycleService.close(eventToFinish.remoteSosId)
             : await SOSLifecycleService.cancel(eventToFinish.remoteSosId);
 
@@ -2335,6 +2357,13 @@ export default function HomeScreen() {
     }
 
     try {
+      if (Platform.OS === 'ios' && activeEvent.canonicalV2 && userId && activeEvent.remoteSosId) {
+        const result = await IOSCanonicalSOSService.openTrustedComposer(userId, activeEvent.remoteSosId);
+        if (result.status === 'no_channel' || result.status === 'technical_error') {
+          Alert.alert('Condivisione SOS', 'Il messaggio SMS non e disponibile in questo momento. L’SOS resta indipendente dalla condivisione manuale.');
+        }
+        return;
+      }
       await SOSService.sendSmsFallback(activeEvent, contacts);
     } catch {
       Alert.alert('Condivisione SOS', 'Non riesco ad aprire il messaggio SMS.');
@@ -2526,19 +2555,26 @@ export default function HomeScreen() {
                 {sosNetwork.isLoading
                   ? 'VERIFICA…'
                   : sosNetwork.enabled
-                    ? 'ATTIVA'
-                    : 'DISATTIVA'}
+                    ? sosNetwork.status === 'available' ? 'ATTIVA' : 'DA VERIFICARE'
+                    : sosNetwork.status === 'off' ? 'DISATTIVA' : 'DA VERIFICARE'}
               </Text>
             </View>
             <Pressable
               accessibilityLabel={
                 sosNetwork.enabled
-                  ? 'Disattiva Rete SafeMeLink'
+                  ? 'Non disturbare per i vicini'
                   : 'Attiva Rete SafeMeLink'
               }
               accessibilityRole="button"
               disabled={sosNetwork.isLoading || sosNetwork.isSaving || !userId}
-              onPress={() => void toggleSOSNetwork()}
+              onPress={() => Alert.alert(
+                sosNetwork.enabled ? 'Non disturbare' : 'Attivare la rete?',
+                sosNetwork.enabled
+                  ? 'Sospendi gli avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.'
+                  : 'Su iPhone la posizione per gli SOS dei vicini si aggiorna con l’app aperta. La disponibilità scade se la posizione non viene aggiornata.',
+                [{ text: 'Annulla', style: 'cancel' },
+                  { text: sosNetwork.enabled ? 'Sospendi' : 'Attiva', onPress: () => void toggleSOSNetwork() }],
+              )}
               style={[
                 styles.networkToggle,
                 sosNetwork.enabled && styles.networkToggleActive,
@@ -2552,7 +2588,7 @@ export default function HomeScreen() {
                 {sosNetwork.isSaving
                   ? 'ATTENDI…'
                   : sosNetwork.enabled
-                    ? 'LASCIA'
+                    ? 'NON DISTURBARE'
                     : 'ATTIVA'}
               </Text>
             </Pressable>
@@ -2646,7 +2682,22 @@ export default function HomeScreen() {
         </View>
       )}
 
-      {activePanel === 'checkpoint' && (
+      {isIOSWatchdogEnabled() && userId && (activePanel === 'checkpoint' || activePanel === 'goHome') ? (
+        <IOSWatchdogPanel key={`${userId}:${activePanel}`} userId={userId}
+          mode={activePanel === 'checkpoint' ? 'CHECKPOINT' : 'HOME_RETURN'} blocked={isOffline || status !== 'idle'}
+          transport={goHomeTransportMode} setTransport={(mode) => void selectGoHomeTransportMode(mode)}
+          configureHome={confirmHomeLocationChange} refreshSOS={loadSOSData} openSettings={() => router.push('/settings' as Href)}
+          estimateHome={async () => {
+            const actionUserId = userId;
+            const destination = await GoHomeStorage.getHomeLocation(actionUserId);
+            if (!destination) throw new Error('Salva prima la posizione Casa.');
+            const position = await LocationService.getCurrentLocation({ timeoutMs: INTERACTIVE_LOCATION_TIMEOUT_MS });
+            if (activeUserIdRef.current !== actionUserId) throw new Error('Account cambiato.');
+            return estimateGoHomeMinutes(calculateDistanceKm(position, destination), goHomeTransportMode);
+          }} />
+      ) : null}
+
+      {activePanel === 'checkpoint' && !isIOSWatchdogEnabled() && (
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Checkpoint</Text>
         <Text style={styles.sectionDescription}>Controllo generico dopo un tempo.</Text>
@@ -2812,7 +2863,7 @@ export default function HomeScreen() {
       </View>
       )}
 
-      {activePanel === 'goHome' && (
+      {activePanel === 'goHome' && !isIOSWatchdogEnabled() && (
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Torno a casa</Text>
         <Text style={styles.sectionDescription}>Sessione legata al tragitto verso la posizione Casa.</Text>
@@ -3244,6 +3295,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   networkToggle: {
+    maxWidth: '46%',
     alignItems: 'center',
     borderColor: 'rgba(69, 183, 255, 0.45)',
     borderRadius: 12,
@@ -3258,6 +3310,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(53, 228, 135, 0.5)',
   },
   networkToggleText: {
+    textAlign: 'center',
     color: '#45B7FF',
     fontSize: 12,
     fontWeight: '900',

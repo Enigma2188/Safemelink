@@ -11,6 +11,7 @@ import {
   normalizePhoneDisplay,
 } from '@/services/PhoneIdentity';
 import { TrustedLinksService } from '@/services/TrustedLinksService';
+import { assertTrustedContactCapacity, MAX_TRUSTED_CONTACTS } from '@/services/TrustedContactLimit';
 
 export type TrustedContact = SafeMeLinkContact;
 
@@ -29,13 +30,25 @@ const normalizeContactInput = (input: TrustedContactInput) => ({
 
 const getNextPriority = (
   contacts: Awaited<ReturnType<typeof TrustedContactsRepository.listOwn>>,
-) => contacts.reduce((highest, contact) => Math.max(highest, contact.priority), 0) + 1;
+) => {
+  // Reuse a free slot after removal; do not rewrite priorities of existing contacts.
+  const occupied = new Set(contacts.map((contact) => contact.priority));
+  for (let priority = 1; priority <= MAX_TRUSTED_CONTACTS; priority++) {
+    if (!occupied.has(priority)) return priority;
+  }
+  throw new Error('Aggiorna i contatti prima di aggiungerne uno nuovo.');
+};
 
 async function createRemotePhoneContact(
   userId: string,
   input: ReturnType<typeof normalizeContactInput>,
 ) {
   const remoteContacts = await TrustedContactsRepository.listOwn();
+  assertTrustedContactCapacity(remoteContacts.length);
+
+  if (await requireCurrentUserId() !== userId) {
+    throw new Error('Sessione cambiata durante il salvataggio del contatto.');
+  }
 
   return TrustedContactsRepository.create({
     user_id: userId,

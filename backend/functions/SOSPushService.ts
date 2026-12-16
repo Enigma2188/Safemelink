@@ -2,6 +2,7 @@ import { SOSRepository } from '@/backend/repositories/SOSRepository';
 import { requireSupabaseClient } from '@/backend/supabaseClient';
 import type { ActiveSOSEvent } from '@/services/SOSService';
 import { getSOSSessionWithTimeout } from '@/services/SOSSessionTimeout';
+import { isIOSCanonicalSOSEnabled } from '@/services/IOSCanonicalSOSGate';
 
 export type SOSDeliveryResult = {
   sosCreated: boolean;
@@ -129,6 +130,7 @@ function getInvokeErrorDetails(error: unknown) {
 async function sendSOSPush(
   event: ActiveSOSEvent,
   expectedUserId: string,
+  canonicalSosId?: string,
 ): Promise<SOSDeliveryResult> {
     const session = await getSOSSessionWithTimeout();
 
@@ -145,7 +147,7 @@ async function sendSOSPush(
       };
     }
 
-    const sos = await createRemoteSOSWithTimeout({
+    const sos = canonicalSosId ? { id: canonicalSosId } : await createRemoteSOSWithTimeout({
       user_id: session.user.id,
       ...( /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(event.id) ? { id: event.id } : {}),
       latitude: event.location?.latitude ?? null,
@@ -311,6 +313,16 @@ async function sendSOSPush(
 }
 
 export const SOSPushService = {
+  // V2 identity is already confirmed. Never execute a legacy INSERT here.
+  async dispatchCanonical(event: ActiveSOSEvent, userId: string, canonicalSosId: string) {
+    if (!isIOSCanonicalSOSEnabled()) throw new Error('Dispatch canonico iOS disattivato.');
+    const key = `canonical:${userId}:${canonicalSosId}`;
+    const existing = inFlightSOS.get(key);
+    if (existing) return existing;
+    const request = sendSOSPush(event, userId, canonicalSosId).finally(() => inFlightSOS.delete(key));
+    inFlightSOS.set(key, request);
+    return request;
+  },
   async send(event: ActiveSOSEvent, expectedUserId: string) {
     const requestKey = `${expectedUserId}:${event.id}`;
     const existingRequest = inFlightSOS.get(requestKey);

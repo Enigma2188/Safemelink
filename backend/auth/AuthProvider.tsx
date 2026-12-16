@@ -1,6 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
-import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useState } from 'react';
-import { AppState } from 'react-native';
+import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, AppState } from 'react-native';
 
 import {
   AuthService,
@@ -14,6 +14,8 @@ import { SOSLiveLocationService } from '@/services/SOSLiveLocationService';
 import { SOSLiveLocationStorage } from '@/storage/SOSLiveLocationStorage';
 import { SOSLifecycleRepository } from '@/backend/repositories/SOSLifecycleRepository';
 import { SafetyExpirationService } from '@/services/SafetyExpirationService';
+import { isIOSCanonicalSOSEnabled } from '@/services/IOSCanonicalSOSGate';
+import { IOSLogoutSafety } from '@/services/IOSLogoutSafety';
 
 type AuthContextValue = {
   session: Session | null;
@@ -76,6 +78,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOffline, setIsOffline] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const iosLogoutInFlight = useRef(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -350,14 +353,20 @@ export function AuthProvider({ children }: PropsWithChildren) {
       logout: async () => {
         if (isOffline) {
           setError('Sei offline. Riconnettiti prima di cambiare o disconnettere l’account.');
+          if (isIOSCanonicalSOSEnabled()) Alert.alert('Disconnessione sospesa', 'Sei offline: lo stato di protezione server non è confermato. Riconnettiti prima di disconnetterti.');
           return;
         }
 
+        if (isIOSCanonicalSOSEnabled()) {
+          if (iosLogoutInFlight.current) return;
+          iosLogoutInFlight.current = true;
+        }
         setIsSubmitting(true);
         setError(null);
 
         try {
           if (session) {
+            if (isIOSCanonicalSOSEnabled()) await IOSLogoutSafety.prepare(session.user.id);
             const cleanupResults = await Promise.allSettled([
               RadarService.deactivatePresence(),
               SOSNetworkPresenceService.stopBackgroundUpdates(),
@@ -379,8 +388,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
           await AuthService.signOut();
           setSession(null);
         } catch (logoutError: unknown) {
-          setError(getErrorMessage(logoutError));
+          if (isIOSCanonicalSOSEnabled()) {
+            const notice = logoutError instanceof Error ? logoutError.message : 'Stato server non confermato. Disconnessione sospesa.';
+            setError(notice);
+            Alert.alert('Disconnessione sospesa', notice);
+          } else setError(getErrorMessage(logoutError));
         } finally {
+          if (isIOSCanonicalSOSEnabled() && session) IOSLogoutSafety.release(session.user.id);
+          if (isIOSCanonicalSOSEnabled()) iosLogoutInFlight.current = false;
           setIsSubmitting(false);
         }
       },

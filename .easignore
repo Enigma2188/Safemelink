@@ -1,0 +1,59 @@
+# Preserve the existing .gitignore exclusions for EAS archives.
+node_modules/
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+.npm-cache/
+.DS_Store
+*.pem
+.env
+.env.*
+!.env.example
+/google-services.json
+/android/app/google-services.json
+*.tsbuildinfo
+app-example
+/ios
+/android
+
+# Local-only tools, database fixtures and server deployment sources.
+/tools/
+/supabase/
+/scripts/*.sql
+/.github/
+/IOS_*.md
+
+# Do not upload local credentials, environment examples or build artifacts.
+.env*
+*.keystore
+*.log
+/credentials.json
+/.npmrc
+/secrets/
+/.aws/
+/.codex/
+/.agents/
+/.vscode/
+/.idea/
+/*.apk
+/*.aab
+/*.ipa
+/*.app/
+/*.zip
+/*.tar.gz
+/coverage/
+
+# Untracked iOS client source is intentionally NOT excluded:
+# app/, backend/, components/, services/, modules/, plugins/, assets/.

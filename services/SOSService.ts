@@ -19,6 +19,8 @@ import {
 import { SOSStorage } from '@/storage/SOSStorage';
 import { SOSLiveLocationService } from '@/services/SOSLiveLocationService';
 import { SafetySOSOperationStorage } from '@/storage/SafetySOSOperationStorage';
+import { isIOSCanonicalSOSEnabled } from '@/services/IOSCanonicalSOSGate';
+import { IOSCanonicalSOSService } from '@/services/IOSCanonicalSOSService';
 
 export type SOSTerminalStatus = Extract<SosStatus, 'closed' | 'cancelled'>;
 
@@ -31,6 +33,7 @@ export type SOSEvent = {
   remoteSosId?: string;
   remoteStatus?: SosStatus;
   isActive?: boolean;
+  canonicalV2?: true;
 };
 
 export type ActiveSOSEvent = SOSEvent & {
@@ -91,6 +94,9 @@ export const SOSService = {
       escalationOperationId?: string;
     } = {},
   ): Promise<SOSCompletionResult> {
+    if (isIOSCanonicalSOSEnabled()) {
+      return IOSCanonicalSOSService.complete(expectedUserId, options.escalationOperationId);
+    }
     const allowRemoteDelivery = options.allowRemoteDelivery ?? true;
     const allowInteractiveFallback = options.allowInteractiveFallback ?? true;
     const initialSession = await getSOSSessionWithTimeout();

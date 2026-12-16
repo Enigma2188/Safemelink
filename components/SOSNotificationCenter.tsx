@@ -56,7 +56,9 @@ export function SOSNotificationCenter() {
   const openRequestGenerationRef = useRef(0);
   const navigationReadyRef = useRef(Boolean(rootNavigationState?.key));
   const authReadyRef = useRef(!isInitializing && Boolean(session?.user.id));
-  const pendingResponseRef = useRef<SOSNotificationPayload | null>(null);
+  const pendingResponseRef = useRef<(SOSNotificationPayload & { owner?: string }) | null>(null);
+  const lastTapRef = useRef<{ key: string; at: number } | null>(null);
+  const eventOwnerRef = useRef(session?.user.id);
   const inboxRequestGenerationRef = useRef(0);
   const inboxRequestInFlightRef = useRef(false);
 
@@ -79,10 +81,8 @@ export function SOSNotificationCenter() {
       }
 
       const routePath = `/sos/${sosId}`;
-      removeEvent(sosId, 'opened');
-
       if (pathnameRef.current === routePath) {
-        console.info('[SafeMeLink SOS ricevuto] Dettaglio SOS già aperto.');
+        removeEvent(sosId, 'opened');
         return;
       }
 
@@ -91,8 +91,14 @@ export function SOSNotificationCenter() {
 
       try {
         router.push(routePath as Href);
+        removeEvent(sosId, 'opened');
         console.info('[SafeMeLink SOS ricevuto] Apertura dettaglio richiesta.');
       } catch {
+        lastTapRef.current = null;
+        eventStatesRef.current.set(sosId, 'unread');
+        setEvents(rows => rows.some(row => row.sosId === sosId) ? rows :
+          [{ type: 'sos_alert', sosId, receivedAt: Date.now() }, ...rows]);
+        setOpenError(SOS_OPEN_ERROR_MESSAGE);
         console.warn('[SafeMeLink SOS ricevuto] Apertura dettaglio non riuscita.', {
           category: 'navigation',
         });
@@ -145,6 +151,7 @@ export function SOSNotificationCenter() {
     inboxRequestInFlightRef.current = true;
     const requestGeneration = ++inboxRequestGenerationRef.current;
     try {
+      const knownAtRequest = new Set(eventStatesRef.current.keys());
       const activeRows = await ReceivedSOSRepository.listActive();
       if (
         !isMountedRef.current ||
@@ -156,12 +163,12 @@ export function SOSNotificationCenter() {
 
       const activeIds = new Set(activeRows.map((row) => row.sos_id));
       eventStatesRef.current.forEach((state, sosId) => {
-        if (state === 'unread' && !activeIds.has(sosId)) {
+        if (state === 'unread' && knownAtRequest.has(sosId) && !activeIds.has(sosId)) {
           eventStatesRef.current.delete(sosId);
         }
       });
       setEvents((currentEvents) => {
-        const retained = currentEvents.filter((event) => activeIds.has(event.sosId));
+        const retained = currentEvents.filter((event) => !knownAtRequest.has(event.sosId) || activeIds.has(event.sosId));
         const retainedIds = new Set(retained.map((event) => event.sosId));
         const recovered = activeRows
           .filter(
@@ -180,10 +187,12 @@ export function SOSNotificationCenter() {
         return [...retained, ...recovered];
       });
       setOpenError(null);
+      return true;
     } catch (error: unknown) {
       console.warn('[SafeMeLink SOS ricevuto] Inbox non aggiornata.', {
         category: error instanceof Error ? error.name : 'unknown',
       });
+      return false;
     } finally {
       if (inboxRequestGenerationRef.current === requestGeneration) {
         inboxRequestInFlightRef.current = false;
@@ -203,13 +212,13 @@ export function SOSNotificationCenter() {
 
       console.info('[SafeMeLink SOS ricevuto] SOS_NOTIFICATION_RESPONSE');
 
-      if (eventStatesRef.current.get(payload.sosId) === 'opened') {
-        console.info('[SafeMeLink SOS ricevuto] Risposta duplicata ignorata.');
-        return;
-      }
-
+      const tap = response.notification.request.identifier + '/' + payload.sosId;
+      const previous = lastTapRef.current;
+      const at = Date.now();
+      if (previous?.key === tap && at >= previous.at && at - previous.at < 1500) return;
+      lastTapRef.current = { key: tap, at };
       if (!navigationReadyRef.current || !authReadyRef.current) {
-        pendingResponseRef.current = payload;
+        pendingResponseRef.current = { ...payload, owner: userIdRef.current };
         console.info('[SafeMeLink SOS ricevuto] Apertura in attesa della disponibilità app.');
         return;
       }
@@ -222,24 +231,50 @@ export function SOSNotificationCenter() {
   );
 
   useEffect(() => {
+    if (eventOwnerRef.current === session?.user.id) return;
+    eventOwnerRef.current = session?.user.id;
+    const pending = pendingResponseRef.current;
+    if (pending?.owner && pending.owner !== session?.user.id) pendingResponseRef.current = null;
+    eventStatesRef.current.clear();
+    setEvents([]);
+    setOpenError(null);
+    setNotice(null);
+    setIsOpening(false);
+    navigationInFlightRef.current = false;
+    openRequestGenerationRef.current += 1;
+    inboxRequestGenerationRef.current += 1;
+    inboxRequestInFlightRef.current = false;
+  }, [session?.user.id]);
+
+  useEffect(() => {
     isMountedRef.current = true;
+    let subscribed = true;
+    let liveTap = false;
+    const consume = (response: Notifications.NotificationResponse) => {
+      handleNotificationResponse(response);
+      void Notifications.clearLastNotificationResponseAsync().catch(() => {
+        console.warn('[SafeMeLink SOS ricevuto] Pulizia risposta non riuscita.');
+      });
+    };
+    const ownerAtRead = userIdRef.current;
     const receivedSubscription = Notifications.addNotificationReceivedListener(
       (notification) => {
-        enqueueForegroundSOS(notification.request.content.data);
+        if (subscribed) enqueueForegroundSOS(notification.request.content.data);
       },
     );
     const responseSubscription =
-      Notifications.addNotificationResponseReceivedListener(handleNotificationResponse);
+      Notifications.addNotificationResponseReceivedListener(response => {
+        if (!subscribed || !parseSOSNotificationPayload(response.notification.request.content.data)) return;
+        liveTap = true;
+        consume(response);
+      });
 
     void Notifications.getLastNotificationResponseAsync()
       .then((response) => {
-        if (response && isMountedRef.current) {
-          handleNotificationResponse(response);
-          void Notifications.clearLastNotificationResponseAsync().catch(() => {
-            console.warn('[SafeMeLink SOS ricevuto] Pulizia risposta iniziale non riuscita.', {
-              category: 'notification_response_cleanup',
-            });
-          });
+        if (response && subscribed && !liveTap && isMountedRef.current &&
+            (!ownerAtRead || ownerAtRead === userIdRef.current) &&
+            parseSOSNotificationPayload(response.notification.request.content.data)) {
+          consume(response);
         }
       })
       .catch(() => {
@@ -249,12 +284,12 @@ export function SOSNotificationCenter() {
       });
 
     return () => {
+      subscribed = false;
       isMountedRef.current = false;
       receivedSubscription.remove();
       responseSubscription.remove();
       navigationInFlightRef.current = false;
       openRequestGenerationRef.current += 1;
-      pendingResponseRef.current = null;
     };
   }, [enqueueForegroundSOS, handleNotificationResponse]);
 
@@ -264,17 +299,32 @@ export function SOSNotificationCenter() {
     }
 
     const expectedUserId = session.user.id;
-    queueMicrotask(() => {
-      if (userIdRef.current === expectedUserId) {
-        void refreshActiveInbox();
-      }
-    });
+    let valid = true;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+    const cancel = () => {
+      if (retry !== null) clearTimeout(retry);
+      retry = null;
+    };
+    const refresh = async () => {
+      if (!valid || userIdRef.current !== expectedUserId || AppState.currentState !== 'active') return;
+      const success = await refreshActiveInbox();
+      if (success !== false || !valid || userIdRef.current !== expectedUserId ||
+          AppState.currentState !== 'active' || attempts >= 3) return;
+      cancel();
+      retry = setTimeout(() => { void refresh(); }, 5000 * 2 ** attempts++);
+    };
+    queueMicrotask(() => { void refresh(); });
     const subscription = AppState.addEventListener('change', (nextState) => {
+      cancel();
       if (nextState === 'active') {
-        void refreshActiveInbox();
+        attempts = 0;
+        void refresh();
       }
     });
     return () => {
+      valid = false;
+      cancel();
       subscription.remove();
       inboxRequestGenerationRef.current += 1;
       inboxRequestInFlightRef.current = false;
@@ -297,18 +347,6 @@ export function SOSNotificationCenter() {
     setIsOpening(false);
     navigateToSOS(pendingResponse.sosId);
   }, [isInitializing, navigateToSOS, rootNavigationState?.key, session?.user.id]);
-
-  useEffect(() => {
-    eventStatesRef.current.clear();
-    setEvents([]);
-    setOpenError(null);
-    setNotice(null);
-    setIsOpening(false);
-    navigationInFlightRef.current = false;
-    openRequestGenerationRef.current += 1;
-    inboxRequestGenerationRef.current += 1;
-    inboxRequestInFlightRef.current = false;
-  }, [session?.user.id]);
 
   const currentEvent = events[0] ?? null;
 
@@ -360,6 +398,7 @@ export function SOSNotificationCenter() {
     }
   }, [currentEvent, isOpening, navigateToSOS, removeEvent]);
 
+  if (isInitializing || !session?.user.id || eventOwnerRef.current !== session.user.id) return null;
   const displayedEvent = notice ? null : currentEvent;
 
   if (!displayedEvent && !openError && !notice) {

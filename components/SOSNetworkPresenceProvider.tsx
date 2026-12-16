@@ -126,32 +126,53 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
     setIsLoading(true);
     setStatus('loading');
-    void SOSNetworkPresenceRepository.getPreference()
-      .then((storedEnabled) => {
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let loadingPreference = false;
+    let needsRetry = false;
+    let attempts = 0;
+    const loadPreference = async () => {
+      if (!isCurrent || generation !== generationRef.current || loadingPreference) return;
+      loadingPreference = true;
+      needsRetry = false;
+      if (retry !== null) clearTimeout(retry);
+      try {
+        const storedEnabled = await SOSNetworkPresenceRepository.getPreference();
         if (!isCurrent || generation !== generationRef.current) {
           return;
         }
+        setMessage(null);
         setEnabledState(storedEnabled);
         setLoadedUserId(userId);
-        setStatus(storedEnabled ? 'available' : 'off');
+        setStatus(storedEnabled ? 'loading' : 'off');
         console.info('[SafeMeLink Rete SOS] SOS_NETWORK_PREFERENCE_LOADED', {
           enabled: storedEnabled,
         });
-      })
-      .catch((loadError: unknown) => {
+      } catch (loadError: unknown) {
         if (!isCurrent || generation !== generationRef.current) {
           return;
         }
         setStatus('error');
         setMessage(userMessageForError(loadError));
-      })
-      .finally(() => {
+        needsRetry = true;
+        if (AppState.currentState === 'active' && attempts < 3) {
+          retry = setTimeout(() => {
+            if (AppState.currentState === 'active') void loadPreference();
+          }, 5000 * 2 ** attempts++);
+        }
+      } finally {
+        loadingPreference = false;
         if (isCurrent && generation === generationRef.current) {
           setIsLoading(false);
         }
-      });
-
+      }
+    };
+    void loadPreference();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active' && needsRetry) { attempts = 0; void loadPreference(); }
+    });
     return () => {
+      if (retry !== null) clearTimeout(retry);
+      subscription.remove();
       isCurrent = false;
       generationRef.current += 1;
     };
@@ -177,6 +198,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
     const isOperationCurrent = () =>
       isCurrent &&
+      !isSaving &&
       appState === 'active' &&
       shouldRun &&
       activeUserIdRef.current === expectedUserId;
@@ -197,10 +219,14 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
         return;
       }
       operationInFlight = true;
+      if (Platform.OS === 'ios') {
+        setStatus('loading');
+        setMessage('Verifica della posizione con app aperta…');
+      }
       let backgroundError: unknown = null;
       try {
         try {
-          await SOSNetworkPresenceService.startBackgroundUpdates();
+          if (Platform.OS === 'android') await SOSNetworkPresenceService.startBackgroundUpdates();
         } catch (startError: unknown) {
           backgroundError = startError;
         }
@@ -216,6 +242,14 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
             return;
           }
           consecutiveFailures = published ? 0 : consecutiveFailures + 1;
+          if (Platform.OS === 'ios') {
+            setStatus(!notificationPermission.granted ? 'notification_permission_required' :
+              published ? 'available' : 'error');
+            setMessage(!notificationPermission.granted ? 'Autorizza le notifiche per ricevere gli SOS.' :
+              published ? 'Presenza attiva mentre SafeMeLink è aperto su questo iPhone.' :
+                'Posizione non confermata. SafeMeLink riproverà con l’app aperta.');
+            return;
+          }
           setStatus(
             backgroundPermissionMissing
               ? 'background_permission_required'
@@ -284,7 +318,7 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
       clearRefresh();
       subscription.remove();
     };
-  }, [enabled, isOffline, loadedUserId, userId]);
+  }, [enabled, isOffline, isSaving, loadedUserId, userId]);
 
   const setEnabled = useCallback(
     (nextEnabled: boolean) => {
@@ -302,63 +336,25 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
 
         if (nextEnabled) {
           console.info('[SafeMeLink Rete SOS] SOS_NETWORK_OPT_IN_REQUESTED');
-          const permissionState = await SOSNetworkPresenceService.requestPermissions();
+          await SOSNetworkPresenceService.requestPermissions();
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.updatePreference(true);
+          if (!(await SOSNetworkPresenceRepository.updatePreference(true))) throw new Error('Attivazione non confermata.');
           console.info('[SafeMeLink Rete SOS] SOS_NETWORK_OPT_IN_ENABLED');
           if (activeUserIdRef.current !== expectedUserId) {
             await SOSNetworkPresenceService.stopBackgroundUpdates().catch(() => undefined);
             return;
           }
+          generationRef.current += 1;
+          setIsLoading(false);
           setEnabledState(true);
           setLoadedUserId(expectedUserId);
 
-          let backgroundStarted = false;
-          if (permissionState.backgroundGranted) {
-            try {
-              await SOSNetworkPresenceService.startBackgroundUpdates();
-              backgroundStarted = true;
-            } catch (startError: unknown) {
-              console.warn('[SafeMeLink Rete SOS] Task background non avviato.', {
-                category: startError instanceof Error ? startError.name : 'unknown',
-              });
-            }
-          }
-          const published = await SOSNetworkPresenceService.publishForegroundPresence(
-            expectedUserId,
-          );
-          const notificationPermission =
-            await SOSNetworkPresenceService.getNotificationPermissionState();
-          if (activeUserIdRef.current !== expectedUserId) {
-            return;
-          }
+          // One effect owns GPS publication after the preference is confirmed.
           const foregroundOnly = Platform.OS !== 'android';
-          setStatus(
-            foregroundOnly
-              ? 'available'
-              : !permissionState.backgroundGranted || !backgroundStarted
-              ? 'background_permission_required'
-              : !notificationPermission.granted
-                ? 'notification_permission_required'
-                : 'available',
-          );
-          setMessage(
-            foregroundOnly
-              ? published
-                ? 'Presenza attiva mentre SafeMeLink è aperto su questo iPhone.'
-                : 'Rete SOS attiva. La posizione verrà aggiornata appena sarà più precisa.'
-              : !permissionState.backgroundGranted
-              ? 'Presenza attiva mentre usi SafeMeLink. Consenti la posizione sempre per ricevere SOS anche in background.'
-              : !backgroundStarted
-                ? 'Presenza foreground attiva. Aggiornamento background temporaneamente non disponibile.'
-                : !notificationPermission.granted
-                  ? 'Rete SOS attiva. Autorizza le notifiche per ricevere le richieste di aiuto.'
-                : published
-              ? 'Disponibile per ricevere richieste SOS nelle vicinanze.'
-              : 'Rete SOS attiva. La posizione verrà aggiornata appena sarà più precisa.',
-          );
+          setStatus('loading');
+          setMessage(foregroundOnly ? 'Verifica della posizione con app aperta…' : 'Verifica disponibilità…');
         } else {
           generationRef.current += 1;
           let stopError: unknown = null;
@@ -370,11 +366,11 @@ export function SOSNetworkPresenceProvider({ children }: PropsWithChildren) {
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.updatePreference(false);
+          if (await SOSNetworkPresenceRepository.updatePreference(false)) throw new Error('Pausa non confermata.');
           if (activeUserIdRef.current !== expectedUserId) {
             return;
           }
-          await SOSNetworkPresenceRepository.deactivatePresence();
+          // updatePreference(false) also deactivates presence in the same server transaction.
           await SOSNetworkLocationStorage.clear(expectedUserId).catch(() => undefined);
           if (activeUserIdRef.current !== expectedUserId) {
             return;

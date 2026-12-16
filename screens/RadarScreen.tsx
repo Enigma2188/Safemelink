@@ -11,12 +11,12 @@ import {
 
 const statusCopy: Record<SOSNetworkAvailabilityStatus, string> = {
   loading: 'Verifica della partecipazione in corso…',
-  off: 'Non hai ancora aderito alla Rete SafeMeLink.',
+  off: 'Disponibilità per i vicini disattivata.',
   available: 'La tua partecipazione alla rete è attiva.',
   foreground_permission_required:
     'Autorizza la posizione per renderti disponibile alle emergenze nelle vicinanze.',
   background_permission_required:
-    'La rete resta attiva mentre usi SafeMeLink. Autorizza la posizione sempre per la disponibilità in background.',
+    'Apri SafeMeLink per aggiornare la tua disponibilità.',
   notification_permission_required:
     'La rete è attiva. Autorizza le notifiche per ricevere richieste di aiuto.',
   location_services_required:
@@ -29,6 +29,7 @@ export function RadarScreen() {
   const router = useRouter();
   const { session } = useAuth();
   const network = useSOSNetworkPresence();
+  const available = network.enabled && network.status === 'available';
   const isBusy = network.isLoading || network.isSaving;
 
   const joinNetwork = async () => {
@@ -46,12 +47,12 @@ export function RadarScreen() {
 
   const leaveNetwork = () => {
     Alert.alert(
-      'Lasciare la Rete SafeMeLink?',
+      'Attivare Non disturbare?',
       'Non risulterai più disponibile per ricevere richieste SOS dalle persone nelle vicinanze.',
       [
         { text: 'Resta nella rete', style: 'cancel' },
         {
-          text: 'Lascia la rete',
+          text: 'Sospendi',
           style: 'destructive',
           onPress: () => {
             void network.setEnabled(false).catch((error: unknown) => {
@@ -85,15 +86,15 @@ export function RadarScreen() {
 
       <ScrollView contentContainerStyle={styles.content}>
         <View style={styles.heroCard}>
-          <View style={[styles.statusIcon, network.enabled && styles.statusIconActive]}>
+          <View style={[styles.statusIcon, available && styles.statusIconActive]}>
             <Ionicons
-              color={network.enabled ? '#35E487' : '#A8B5D1'}
+              color={available ? '#35E487' : '#A8B5D1'}
               name="people-circle-outline"
               size={54}
             />
           </View>
           <Text style={styles.title}>
-            {network.enabled ? 'Rete SafeMeLink attiva' : 'Entra nella Rete SafeMeLink'}
+            {available ? 'Rete SafeMeLink attiva' : network.enabled ? 'Disponibilità da verificare' : 'Entra nella Rete SafeMeLink'}
           </Text>
           <Text style={styles.description}>
             In caso di emergenza SafeMeLink può cercare automaticamente persone disponibili
@@ -102,8 +103,8 @@ export function RadarScreen() {
           <View
             accessibilityLiveRegion="polite"
             accessibilityRole="text"
-            style={[styles.statusCard, network.enabled && styles.statusCardActive]}>
-            <View style={[styles.statusDot, network.enabled && styles.statusDotActive]} />
+            style={[styles.statusCard, available && styles.statusCardActive]}>
+            <View style={[styles.statusDot, available && styles.statusDotActive]} />
             <Text style={styles.statusText}>
               {network.message ?? statusCopy[network.status]}
             </Text>
@@ -148,17 +149,16 @@ export function RadarScreen() {
         ) : network.enabled ? (
           <View style={styles.actionsSection}>
             <Text style={styles.persistenceText}>
-              La partecipazione resta attiva dopo la chiusura o il riavvio dell’app, finché non la
-              revochi esplicitamente.
+              Su iPhone la posizione di rete si aggiorna con l’app aperta. Non disturbare sospende i nuovi avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.
             </Text>
             <Pressable
-              accessibilityLabel="Lascia la Rete SafeMeLink"
+              accessibilityLabel="Sospendi gli avvisi dei vicini"
               accessibilityRole="button"
               disabled={isBusy}
               onPress={leaveNetwork}
               style={[styles.secondaryButton, isBusy && styles.buttonDisabled]}>
               <Text style={styles.secondaryButtonText}>
-                {network.isSaving ? 'AGGIORNAMENTO…' : 'LASCIA LA RETE'}
+                {network.isSaving ? 'AGGIORNAMENTO…' : 'NON DISTURBARE'}
               </Text>
             </Pressable>
           </View>

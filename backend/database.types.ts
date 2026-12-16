@@ -450,6 +450,26 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      start_my_safety_watchdog_v2: {
+        Args: { p_request_id: string; p_mode: 'CHECKPOINT' | 'HOME_RETURN'; p_duration_minutes: number; p_repeat_interval_minutes: number; p_repeat_total?: number };
+        Returns: Json;
+      };
+      get_my_safety_watchdog_recovery_v2: { Args: Record<string, never>; Returns: Json };
+      start_my_safety_watchdog: {
+        Args: { p_request_id: string; p_mode: 'CHECKPOINT' | 'HOME_RETURN'; p_duration_minutes: number; p_repeat_total?: number };
+        Returns: Json;
+      };
+      get_my_safety_watchdog: { Args: { p_session_id?: string | null }; Returns: Json };
+      confirm_my_safety_watchdog: { Args: { p_session_id: string; p_generation: number }; Returns: Json };
+      cancel_my_safety_watchdog: { Args: { p_session_id: string; p_generation: number }; Returns: Json };
+      create_or_reuse_my_sos_v2: {
+        Args: { p_operation_id: string; p_latitude?: number | null; p_longitude?: number | null; p_accuracy?: number | null; p_observed_at?: string | null };
+        Returns: Json;
+      };
+      finish_my_sos_v2: {
+        Args: { p_sos_id: string; p_status: 'closed' | 'cancelled' };
+        Returns: Json;
+      };
       get_my_neighborhood_discovery_preference: { Args: Record<string, never>; Returns: boolean };
       set_my_neighborhood_discovery_preference: { Args: { enabled: boolean; expected_user_id: string }; Returns: boolean };
       publish_my_neighborhood_discovery_presence: {
@@ -828,6 +848,10 @@ export type Database = {
           sos_id: string;
           event_time: string;
         }[];
+      };
+      update_my_active_sos_location_result: {
+        Args: Database['public']['Functions']['update_my_active_sos_location']['Args'];
+        Returns: 'updated' | 'stale' | 'inactive';
       };
       update_my_active_sos_location: {
         Args: {
