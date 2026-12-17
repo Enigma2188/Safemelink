@@ -19,7 +19,8 @@
         "NSLocationAlwaysAndWhenInUseUsageDescription": "SafeMeLink usa la posizione in background solo mentre un SOS attivo richiede aggiornamenti live per i destinatari autorizzati.",
         "NSLocationAlwaysUsageDescription": "SafeMeLink usa la posizione in background solo mentre un SOS attivo richiede aggiornamenti live per i destinatari autorizzati.",
         "NSMicrophoneUsageDescription": "SafeMeLink usa il microfono solo quando la modalita ascolto della parola d'ordine e attiva.",
-        "NSSpeechRecognitionUsageDescription": "SafeMeLink usa il riconoscimento vocale per attivare la parola d'ordine configurata."
+        "NSSpeechRecognitionUsageDescription": "SafeMeLink usa il riconoscimento vocale per attivare la parola d'ordine configurata.",
+        "NSPhotoLibraryUsageDescription": "SafeMeLink include un componente che può leggere una foto per visualizzarla nell’app. Questa versione non richiede accesso alla libreria foto."
       }
     },
     "android": {
