@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { useFocusEffect } from 'expo-router';
+import { Redirect, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -107,6 +107,11 @@ const runWithTimeout = async <T,>(
 };
 
 export default function VoiceProtectionScreen() {
+  if (Platform.OS === 'ios') return <Redirect href="/"/>;
+  return <AndroidVoiceProtectionScreen/>;
+}
+
+function AndroidVoiceProtectionScreen() {
   const { session, isInitializing } = useAuth();
   const userId = session?.user.id ?? null;
   const [settings, setSettings] = useState<VoiceProtectionSettings>(

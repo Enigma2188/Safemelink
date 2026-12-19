@@ -295,7 +295,7 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
     ).catch(() => false);
     if (repair && !needsVisibleRepair()) return;
     const stalled = status && Date.now() - Math.max(lastStreamFixAt, status.startedAt) > SOS_GPS_SILENCE_MS;
-    const repairOnResume = Platform.OS === 'android' && AppState.currentState === 'active' && stalled;
+    const repairOnResume = (Platform.OS === 'android' || Platform.OS === 'ios') && AppState.currentState === 'active' && stalled;
     if (!repair && backgroundRunning && !repairOnResume && !(backgroundTaskNeedsPromotion && canStartVisibleService())) {
       updateStatus(userId, sosId, { mode: 'background' });
       return;
@@ -306,7 +306,7 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
   if (request !== lifecycleRequest) return;
   // A fresh JS runtime may inherit a working native location service. Tearing
   // it down while locked can make restarting it illegal with while-in-use access.
-  const resumeNative = Platform.OS === 'android' && !activeOwner && verifiedRestore &&
+  const resumeNative = (Platform.OS === 'android' || Platform.OS === 'ios') && !activeOwner && verifiedRestore &&
     AppState.currentState !== 'active' && await Location.hasStartedLocationUpdatesAsync(
       SOS_LIVE_LOCATION_TASK,
     ).catch(() => false);
@@ -365,7 +365,7 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
       if (canRunBackground && !backgroundStarted) {
         const options: Location.LocationTaskOptions = {
           accuracy: Location.Accuracy.High,
-          distanceInterval: Platform.OS === 'android' ? 0 : SOS_LIVE_MIN_DISTANCE_METERS,
+          distanceInterval: Platform.OS === 'ios' || Platform.OS === 'android' ? 0 : SOS_LIVE_MIN_DISTANCE_METERS,
           timeInterval: SOS_LIVE_MOVING_INTERVAL_MS,
           deferredUpdatesDistance: 0,
           deferredUpdatesInterval: 0,
@@ -402,7 +402,7 @@ const startTracking = async (userId: string, sosId: string, request: number, ver
       const subscription = await Location.watchPositionAsync(
         {
           accuracy: Location.Accuracy.High,
-          distanceInterval: Platform.OS === 'android' ? 0 : SOS_LIVE_MIN_DISTANCE_METERS,
+          distanceInterval: Platform.OS === 'ios' || Platform.OS === 'android' ? 0 : SOS_LIVE_MIN_DISTANCE_METERS,
           timeInterval: SOS_LIVE_MOVING_INTERVAL_MS,
         },
         (location) => {

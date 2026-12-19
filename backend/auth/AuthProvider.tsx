@@ -1,6 +1,7 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, AppState } from 'react-native';
+import { IOSLocalCheck } from '@/services/IOSLocalCheck';
+import { Alert, AppState, Platform } from 'react-native';
 
 import {
   AuthService,
@@ -368,6 +369,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           if (session) {
             if (isIOSCanonicalSOSEnabled()) await IOSLogoutSafety.prepare(session.user.id);
             const cleanupResults = await Promise.allSettled([
+              ...(Platform.OS==='ios' ? [IOSLocalCheck.cancel(session.user.id)] : []),
               RadarService.deactivatePresence(),
               SOSNetworkPresenceService.stopBackgroundUpdates(),
               SOSNetworkPresenceRepository.deactivatePresence(),
@@ -376,6 +378,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
               PushNotificationService.unregisterDeviceForUser(session.user.id),
             ]);
 
+            if(Platform.OS==='ios' && cleanupResults[0]?.status==='rejected'){
+              Alert.alert('Promemoria locale', 'Annullamento non confermato. Potresti ricevere un avviso su questo iPhone anche dopo la disconnessione. Il promemoria non invia SOS.');
+            }
             cleanupResults.forEach((result) => {
               if (result.status === 'rejected') {
                 console.warn('[SafeMeLink Auth] Pulizia pre-logout non riuscita.', {

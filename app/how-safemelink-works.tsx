@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { type Href, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 type GuideSection = {
@@ -20,14 +20,14 @@ const sections: readonly GuideSection[] = [
     purpose: 'Chiedere aiuto rapidamente in una situazione reale.',
     activation: 'Tocca il pulsante SOS. Durante il breve countdown puoi annullare o scegliere “Invia subito”.',
     after: 'SafeMeLink salva l’evento e prova ad avvisare i contatti fidati collegati e le persone disponibili nelle vicinanze. L’invio non garantisce che qualcuno abbia letto o possa intervenire.',
-    data: 'Posizione dell’emergenza, stato SOS e notifiche. Gli eventuali SMS ai contatti fidati seguono le preferenze configurate.',
+    data: Platform.OS==='ios'?'Su iPhone gli SMS richiedono la conferma in Messaggi. La posizione live dipende dai permessi e dalla rete.':'Posizione dell’emergenza, stato SOS e notifiche. Gli eventuali SMS ai contatti fidati seguono le preferenze configurate.',
   },
   {
     title: 'Rete SafeMeLink',
     icon: 'people-circle-outline',
     purpose: 'Renderti disponibile a ricevere richieste SOS realmente vicine.',
     activation: 'Aderisci dalla Home o dalla schermata Rete SafeMeLink e concedi i permessi richiesti.',
-    after: 'Per usare la rete devi attivarla. Quando è attiva, puoi ricevere SOS dagli utenti vicini e, se sei tu ad avere bisogno di aiuto, il tuo SOS può raggiungere la rete SafeMeLink nella tua zona.',
+    after: Platform.OS==='ios'?'La presenza si aggiorna con app aperta. Non disturbare riguarda la ricezione. Un SOS in uscita può raggiungere persone vicine.':'Per usare la rete devi attivarla. Quando è attiva, puoi ricevere SOS dagli utenti vicini e, se sei tu ad avere bisogno di aiuto, il tuo SOS può raggiungere la rete SafeMeLink nella tua zona.',
     data: 'Posizione usata per stabilire la vicinanza agli SOS, con controlli di consenso e durata.',
   },
   {
@@ -51,24 +51,31 @@ const sections: readonly GuideSection[] = [
     icon: 'checkmark-circle-outline',
     purpose: 'Programmare una verifica di sicurezza dopo un intervallo scelto.',
     activation: 'Scegli la durata e avvia il Checkpoint dalla Home.',
-    after: 'Alla scadenza compare “Stai bene?”. Hai 30 secondi per confermare. Se non rispondi, SafeMeLink tenta di avviare l’SOS. Puoi annullare prima della scadenza.',
+    after: Platform.OS==='ios'?'Ricevi un promemoria locale. Conferma in SafeMeLink oppure avvia tu un SOS. Senza risposta non viene inviato nulla.':'Alla scadenza compare “Stai bene?”. Hai 30 secondi per confermare. Se non rispondi, SafeMeLink tenta di avviare l’SOS. Puoi annullare prima della scadenza.',
     data: 'Durata e scadenza salvate sul dispositivo. Il suono dipende anche dalle impostazioni notifiche del telefono.',
   },
   {
     title: 'Torno a casa',
     icon: 'navigate-outline',
     purpose: 'Impostare un controllo legato alla durata stimata del rientro.',
-    activation: 'Salva Casa, scegli il mezzo di trasporto e avvia il percorso.',
-    after: 'La durata è una stima, non un rilevamento automatico dell’arrivo. Alla scadenza conferma entro 30 secondi; altrimenti l’app tenta di avviare l’SOS. Checkpoint e Torno a casa si usano uno alla volta.',
+    activation: Platform.OS==='ios'?'Scegli una durata o stimala con Casa e GPS. Controlla i minuti prima di avviare.':'Salva Casa, scegli il mezzo di trasporto e avvia il percorso.',
+    after: Platform.OS==='ios'?'Rientro da confermare manualmente. Nessun tracciamento del percorso o SOS automatico alla scadenza.':'La durata è una stima, non un rilevamento automatico dell’arrivo. Alla scadenza conferma entro 30 secondi; altrimenti l’app tenta di avviare l’SOS. Checkpoint e Torno a casa si usano uno alla volta.',
     data: 'Posizione Casa salvata localmente, posizione iniziale, mezzo scelto e scadenza.',
   },
   {
     title: 'Protezione vocale',
     icon: 'mic-outline',
+    ...(Platform.OS==='ios'?{
+      purpose:'Avvia il conto alla rovescia con una frase di 2–5 parole.',
+      activation:'Apri Protezione vocale dalla Home e prova senza invio. Per avvisare i destinatari scegli Attiva SOS vocale e attendi IN ASCOLTO.',
+      after:'Resta sulla schermata aperta. Durante i rinnovi ci sono brevi pause. Blocco schermo, chiamate e rumore possono interrompere il riconoscimento. Anche un’altra voce può attivarlo.',
+      data:'Riconoscimento in italiano sul dispositivo. Nessun file audio salvato. La frase resta nella memoria della Home fino al cambio account o alla chiusura.',
+    }:{
     purpose: 'Su Android, avviare il countdown SOS pronunciando la parola configurata.',
     activation: 'Salva una parola, attiva la protezione e attendi “IN ASCOLTO”. Se leggi “ASCOLTO IN RIPRISTINO”, il microfono non è ancora confermato pronto.',
     after: 'Pensata soprattutto per l’uso in background su Android. La parola riconosciuta avvia lo stesso countdown SOS. Rumore, microfono occupato o risparmio energetico possono interrompere l’ascolto: controlla lo stato prima di affidarti alla funzione.',
     data: 'La parola resta sul dispositivo. Audio e trascrizioni non vengono caricati. Serve il riconoscimento italiano offline; l’ascolto continuo non è disponibile su iPhone.',
+    }),
   },
   {
     title: 'Notifiche',

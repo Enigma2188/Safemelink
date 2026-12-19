@@ -1,7 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { IOSLocalCheck } from '@/services/IOSLocalCheck';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/backend/auth/AuthProvider';
@@ -74,6 +75,10 @@ export default function SettingsScreen() {
 
   const toggleNotifications = async (enabled: boolean) => {
     if (!session?.user.id) return;
+    if (!enabled && Platform.OS==='ios') {
+      try { await IOSLocalCheck.cancel(session.user.id); }
+      catch { Alert.alert('Promemoria','Annullamento non confermato. Riprova.'); return; }
+    }
     await SafetyNotificationPreferenceStorage.set(session.user.id, enabled);
     setNotificationsEnabled(enabled);
     if (enabled) {

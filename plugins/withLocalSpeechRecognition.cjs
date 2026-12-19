@@ -22,7 +22,26 @@ function patchLocalRecognizer(source) {
   }
   return updated;
 }
+// The upstream Swift module silently skips requiresOnDeviceRecognition on
+// unsupported locales. Reject before opening the audio engine instead.
+function patchIOS(source) {
+  const match = 'guard let recognizer, recognizer.isAvailable else {';
+  const strict = 'guard let recognizer, recognizer.isAvailable, !options.requiresOnDeviceRecognition || recognizer.supportsOnDeviceRecognition else {';
+  if (source.includes(strict) && !source.includes(match)) return source;
+  if (source.split(match).length !== 2 || !source.includes('request.requiresOnDeviceRecognition = options.requiresOnDeviceRecognition')) {
+    throw new Error('Review iOS speech privacy before building with this module version');
+  }
+  return source.replace(match, strict);
+}
 module.exports = function withLocalSpeechRecognition(config) {
+  config = withDangerousMod(config, ['ios', async (mod) => {
+    const pkg = require.resolve('expo-speech-recognition/package.json', { paths: [mod.modRequest.projectRoot] });
+    const file = path.join(path.dirname(pkg), 'ios/ExpoSpeechRecognizer.swift');
+    const source = fs.readFileSync(file, 'utf8');
+    const updated = patchIOS(source);
+    if (source !== updated) fs.writeFileSync(file, updated);
+    return mod;
+  }]);
   return withDangerousMod(config, ['android', async (mod) => {
     const packagePath = require.resolve('expo-speech-recognition/package.json', { paths: [mod.modRequest.projectRoot] });
     const file = path.join(path.dirname(packagePath), 'android/src/main/java/expo/modules/speechrecognition/ExpoSpeechService.kt');
@@ -33,3 +52,4 @@ module.exports = function withLocalSpeechRecognition(config) {
   }]);
 };
 module.exports.patchLocalRecognizer = patchLocalRecognizer;
+module.exports.patchIOS = patchIOS;

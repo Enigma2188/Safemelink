@@ -1,3 +1,8 @@
+import { renewal, type Consent } from '@/services/IOSRearm';
+import { IOSLocalCheck } from '@/services/IOSLocalCheck';
+import { IOSLocalChecks } from '@/components/IOSLocalChecks';
+import { IOSLiveStatus, IOSPermissions } from '@/components/IOSStatus';
+import { IOSVoicePanel } from '@/components/IOSVoicePanel';
 import { type Href, Link, useFocusEffect, useRouter } from 'expo-router';
 import { useIsFocused } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
@@ -354,6 +359,20 @@ export default function HomeScreen() {
   const [goHomeError, setGoHomeError] = useState('');
   const [goHomeErrorAction, setGoHomeErrorAction] = useState<GoHomeErrorAction>(null);
   const [drawerVisible, setDrawerVisible] = useState(false);
+  const resumeVoice=useRef(0);
+  const rearmAfterClose=useRef<Consent|null>(null);
+  const eventNow=useRef(activeEvent);
+  eventNow.current=activeEvent;
+  useEffect(()=>{
+    if(Platform.OS!=='ios')return;
+    const reset=()=>{resumeVoice.current=0;rearmAfterClose.current=null;};
+    if(!isHomeFocused || isOffline || drawerVisible)reset();
+    const sub=AppState.addEventListener('change',state=>{if(state!=='active')reset();});
+    return ()=>{reset();sub.remove();};
+  },[userId,isHomeFocused,isOffline,drawerVisible]);
+  const [voiceDraft,setVoiceDraft] = useState({owner:'',phrase:''});
+  useEffect(()=>{setVoiceDraft({owner:'',phrase:''});setVoiceOpen(false);},[userId]);
+  const [voiceOpen, setVoiceOpen] = useState(false);
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>('complete');
   const [activePanel, setActivePanel] = useState<HomePanel>('home');
   const homeScrollRef = useRef<ScrollView>(null);
@@ -525,8 +544,14 @@ export default function HomeScreen() {
   const startSOSCountdown = useCallback((
     source: 'manual' | 'voice' = 'manual',
     requestedExpiresAt?: number,
+    iosVoice=false,
   ) => {
     loadGenerationRef.current += 1;
+    if (Platform.OS==='ios') {
+      if(!iosVoice)rearmAfterClose.current=null;
+      homeScrollRef.current?.scrollTo({y:0,animated:false});
+      if(activeUserIdRef.current)void IOSLocalCheck.cancel(activeUserIdRef.current).catch(()=>setSafetyError('Controlla il promemoria locale dopo l’emergenza.'));
+    }
     statusRef.current = 'countdown';
     checkpointOperationGenerationRef.current += 1;
     checkpointStartInFlightRef.current = false;
@@ -1017,6 +1042,7 @@ export default function HomeScreen() {
   );
 
   const cancelSOS = () => {
+    rearmAfterClose.current=null;resumeVoice.current=0;
     if (userId) {
       VoiceProtectionRuntime.cancelScheduledSOS(userId);
       void SafetyExpirationService.cancel(userId, 'manual_sos').then((cancelled) => {
@@ -1730,6 +1756,10 @@ export default function HomeScreen() {
       return;
     }
 
+    const intent=rearmAfterClose.current;
+    rearmAfterClose.current=intent && !intent.local && intent.owner===actionUserId &&
+      result.event.remoteSosId && !result.event.canonicalV2 && intent.until>Date.now()
+      ? {...intent,local:result.event.id,remote:result.event.remoteSosId} : null;
     setActiveEvent(result.event);
     setLastEvents(result.events);
     const deliveryNotice = getSOSDeliveryNotice(
@@ -2251,6 +2281,7 @@ export default function HomeScreen() {
     });
 
     try {
+      let confirmed:string|null=null;
       if (eventToFinish.remoteSosId) {
         console.info('[SafeMeLink SOS] Aggiornamento stato remoto avviato.');
         const remoteState =
@@ -2262,6 +2293,12 @@ export default function HomeScreen() {
 
         if (remoteState.sos_status !== terminalStatus) {
           throw new SOSLifecycleDiagnosticError('unexpected_status');
+        }
+        if(Platform.OS==='ios' && !eventToFinish.canonicalV2 && terminalStatus==='closed'){
+          if(!('sos_id' in remoteState) || remoteState.sos_id!==eventToFinish.remoteSosId || remoteState.is_owner!==true){
+            throw new SOSLifecycleDiagnosticError('unexpected_response');
+          }
+          confirmed=remoteState.sos_id;
         }
         console.info('[SafeMeLink SOS] Stato remoto confermato.', { terminalStatus });
       }
@@ -2291,23 +2328,30 @@ export default function HomeScreen() {
 
       if (
         activeUserIdRef.current !== actionUserId ||
-        activeEvent?.id !== eventToFinish.id
+        eventNow.current?.id !== eventToFinish.id
       ) {
         return;
       }
 
-      await SOSLiveLocationService.stop(actionUserId).catch(() => undefined);
+      await SOSLiveLocationService.stop(actionUserId,eventToFinish.remoteSosId??undefined).catch(() => {rearmAfterClose.current=null;});
+      if(activeUserIdRef.current!==actionUserId || eventNow.current?.id!==eventToFinish.id ||
+         eventNow.current.remoteSosId!==eventToFinish.remoteSosId)return;
       setLastEvents(nextEvents);
       setActiveEvent(null);
       setPushDeliveryNotice(null);
       setRemainingSeconds(SAFETY_TIMER_SECONDS);
       setStatus('idle');
+      resumeVoice.current=Platform.OS==='ios' && AppState.currentState==='active' && voiceOpen
+        ? renewal(rearmAfterClose.current,actionUserId,eventNow.current,confirmed,Date.now()) : 0;
+      rearmAfterClose.current=null;
       VoiceProtectionRuntime.notifySOSClosed(actionUserId);
       console.info('[SafeMeLink SOS] Chiusura completata.', {
         durationMs: Date.now() - startedAt,
         terminalStatus,
       });
     } catch (finishError: unknown) {
+      rearmAfterClose.current=null;
+      resumeVoice.current=0;
       const diagnosticError = getSOSLifecycleDiagnosticError(finishError);
       console.warn('[SafeMeLink SOS] Chiusura non completata.', {
         durationMs: Date.now() - startedAt,
@@ -2382,9 +2426,16 @@ export default function HomeScreen() {
   };
 
   const openPanel = (panel: HomePanel) => {
+    setVoiceOpen(false);
+    resumeVoice.current=0;rearmAfterClose.current=null;
     setActivePanel(panel);
     setDrawerVisible(false);
     homeScrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  const showVoice = () => {
+    openPanel('home');
+    setVoiceOpen(true);
   };
 
   const closeDrawer = () => {
@@ -2528,14 +2579,30 @@ export default function HomeScreen() {
           }}><Text style={styles.secondaryActionText}>Riprova controllo</Text></Pressable>
         </View>
       ) : null}
-      {activePanel === 'home' && (
+      {Platform.OS === 'ios' && voiceOpen && status === 'idle' && activePanel === 'home' ? (
+        <IOSVoicePanel key={userId ?? 'guest'}
+          phrase={voiceDraft.owner===userId ? voiceDraft.phrase : ''}
+          setPhrase={phrase=>setVoiceDraft({owner:userId??'',phrase})}
+          enabled={!!userId && !isInitializing && !isSubmitting && !isOffline && isHomeFocused && !drawerVisible && checkpointStatus === 'idle' && goHomeStatus === 'idle'}
+          onClose={() => openPanel('home')}
+          onManual={()=>{if(userId && userId===activeUserIdRef.current && statusRef.current==='idle'){openPanel('home');startSOSCountdown('manual');}}}
+          takeRenewal={()=>{const deadline=resumeVoice.current;resumeVoice.current=0;return deadline;}}
+          onTrigger={(deadline) => {
+            if (userId && activeUserIdRef.current === userId && statusRef.current === 'idle') {
+              homeScrollRef.current?.scrollTo({ y: 0, animated: false });
+              rearmAfterClose.current=deadline>Date.now()?{owner:userId,until:deadline}:null;
+              // iOS uses the cancellable Home timer, never the Android background scheduler.
+              startSOSCountdown('manual',undefined,true);
+            }
+          }} />
+      ) : activePanel === 'home' && (Platform.OS !== 'ios' || status === 'idle') && (
         <View style={styles.homePanel}>
           <View style={styles.logoStage}>
             <Animated.View style={[styles.logoGlow, logoGlowAnimatedStyle]} />
             <Image source={logoImage} style={styles.logo} resizeMode="contain" />
           </View>
 
-          {status === 'idle' ? <HomeQuickActions mode={interfaceMode} onPanel={openPanel} onNavigate={(route) => router.push(route as Href)} /> : null}
+          {status === 'idle' ? <HomeQuickActions mode={interfaceMode} onPanel={openPanel} onNavigate={(route) => Platform.OS === 'ios' && route === '/voice-protection' ? showVoice() : router.push(route as Href)} /> : null}
 
           <View style={styles.contactsSummary}>
             <View>
@@ -2622,7 +2689,8 @@ export default function HomeScreen() {
           <Text style={styles.emergencyLabel}>
             {activeEvent.remoteStatus === 'accepted' ? 'SOS PRESO IN CARICO' : 'SOS ATTIVO'}
           </Text>
-          <Text style={styles.emergencyText}>Messaggio preparato e evento salvato.</Text>
+          {Platform.OS==='ios' ? <Text style={styles.emergencyText}>{activeEvent.remoteSosId?'SOS registrato. Verifica gli esiti di invio.':'Evento locale. Invio al server non confermato.'}</Text> : <Text style={styles.emergencyText}>Messaggio preparato e evento salvato.</Text>}
+          {Platform.OS==='ios' && userId && activeEvent.remoteSosId && <IOSLiveStatus key={activeEvent.remoteSosId} owner={userId} id={activeEvent.remoteSosId}/>}
           <Text style={styles.coordinates}>
             {activeEvent.location ? `${activeEvent.location.latitude}, ${activeEvent.location.longitude}` : 'Posizione non disponibile.'}
           </Text>
@@ -2638,7 +2706,7 @@ export default function HomeScreen() {
             </View>
           ) : null}
           <Pressable style={styles.shareButton} onPress={shareActiveSOS}>
-            <Text style={styles.shareButtonText}>Invia di nuovo via SMS</Text>
+            <Text style={styles.shareButtonText}>{Platform.OS==='ios'?'Apri Messaggi per inviare':'Invia di nuovo via SMS'}</Text>
           </Pressable>
           <Pressable
             style={[styles.stopButton, isEndingSOS && styles.disabledButton]}
@@ -2650,7 +2718,7 @@ export default function HomeScreen() {
         </View>
       )}
 
-      {status === 'idle' && activePanel === 'home' && (
+      {status === 'idle' && activePanel === 'home' && !voiceOpen && (
           <View style={styles.sosPanel}>
           <View style={styles.sosStage}>
             <Animated.View style={[styles.sosGlow, sosGlowAnimatedStyle]} />
@@ -2667,7 +2735,7 @@ export default function HomeScreen() {
           <View style={styles.statusDock}>
             <View style={styles.statusItem}>
               <View style={styles.readyDot} />
-              <Text style={styles.statusDockText}>Sistema operativo</Text>
+              <Text style={styles.statusDockText}>{Platform.OS==='ios'?(isOffline?'Modalità offline':'SOS manuale'):'Sistema operativo'}</Text>
             </View>
             <View style={styles.statusItem}>
               <Text style={styles.statusIcon}>⌖</Text>
@@ -2675,13 +2743,28 @@ export default function HomeScreen() {
             </View>
             <View style={styles.statusItem}>
               <Text style={styles.statusIcon}>◇</Text>
-              <Text style={styles.statusDockMuted}>Rete SafeMeLink pronta</Text>
+              <Text style={styles.statusDockMuted}>{Platform.OS==='ios'?(sosNetwork.enabled?'Rete SOS abilitata':'Rete SOS disattivata'):'Rete SafeMeLink pronta'}</Text>
             </View>
             <Text style={styles.statusModeText}>{activeSafetyMode}</Text>
           </View>
         </View>
       )}
 
+      {Platform.OS==='ios' && !isIOSWatchdogEnabled() && userId && (
+        <IOSLocalChecks key={userId} userId={userId} panel={activePanel}
+          blocked={status!=='idle' || !isHomeFocused || isInitializing || isSubmitting || voiceOpen}
+          homeSaved={!!homeLocation} transport={goHomeTransportMode}
+          setTransport={mode=>void selectGoHomeTransportMode(mode)} configureHome={confirmHomeLocationChange}
+          home={()=>openPanel('home')}
+          sos={()=>{if(activeUserIdRef.current===userId && statusRef.current==='idle'){openPanel('home');startSOSCountdown('manual');}}}
+          estimate={async()=>{
+            if(!homeLocation)throw new Error('home');
+            const position=await LocationService.getCurrentLocation({timeoutMs:INTERACTIVE_LOCATION_TIMEOUT_MS,allowLastKnownLocation:false});
+            if(activeUserIdRef.current!==userId)throw new Error('account');
+            return estimateGoHomeMinutes(calculateDistanceKm(position,homeLocation),goHomeTransportMode);
+          }}/>
+      )}
+      {Platform.OS==='ios' && isHomeFocused && status==='idle' && activePanel==='home' && !voiceOpen && <IOSPermissions/>}
       {isIOSWatchdogEnabled() && userId && (activePanel === 'checkpoint' || activePanel === 'goHome') ? (
         <IOSWatchdogPanel key={`${userId}:${activePanel}`} userId={userId}
           mode={activePanel === 'checkpoint' ? 'CHECKPOINT' : 'HOME_RETURN'} blocked={isOffline || status !== 'idle'}
@@ -2697,7 +2780,7 @@ export default function HomeScreen() {
           }} />
       ) : null}
 
-      {activePanel === 'checkpoint' && !isIOSWatchdogEnabled() && (
+      {Platform.OS !== 'ios' && activePanel === 'checkpoint' && !isIOSWatchdogEnabled() && (
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Checkpoint</Text>
         <Text style={styles.sectionDescription}>Controllo generico dopo un tempo.</Text>
@@ -2863,7 +2946,7 @@ export default function HomeScreen() {
       </View>
       )}
 
-      {activePanel === 'goHome' && !isIOSWatchdogEnabled() && (
+      {Platform.OS !== 'ios' && activePanel === 'goHome' && !isIOSWatchdogEnabled() && (
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>Torno a casa</Text>
         <Text style={styles.sectionDescription}>Sessione legata al tragitto verso la posizione Casa.</Text>
@@ -3051,7 +3134,7 @@ export default function HomeScreen() {
             </Pressable>
             <Pressable
               style={styles.drawerItem}
-              onPress={() => navigateFromDrawer('/voice-protection' as unknown as Href)}>
+              onPress={() => Platform.OS === 'ios' ? showVoice() : navigateFromDrawer('/voice-protection' as unknown as Href)}>
               <Ionicons color="#A78BFA" name="mic-outline" size={20} />
               <Text style={styles.drawerItemText}>Protezione Vocale</Text>
             </Pressable>

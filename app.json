@@ -12,6 +12,7 @@
       "bundleIdentifier": "com.tiziano.safemelink",
       "supportsTablet": true,
       "infoPlist": {
+        "CFBundleDisplayName": "SafeMeLink",
         "LSApplicationQueriesSchemes": [
           "sms"
         ],

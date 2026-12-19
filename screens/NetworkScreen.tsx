@@ -63,6 +63,8 @@ const formatRadius = (meters: number) => meters >= 1_000
 
 export function NetworkScreen() {
   const router = useRouter();
+  const [activeOnly,setActiveOnly]=useState(false);
+  const [newest,setNewest]=useState(false);
   const { session } = useAuth();
   const userId = session?.user.id ?? null;
   const mountedRef = useRef(true);
@@ -245,6 +247,8 @@ export function NetworkScreen() {
     'Segnalazione conclusa.',
   );
 
+  const shown=activeOnly ? reports.filter(r=>r.status==='ACTIVE') : [...reports];
+  if(newest)shown.sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt));
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.header}>
@@ -389,7 +393,12 @@ export function NetworkScreen() {
                 </View>
               ) : null}
 
-              {reports.map((report) => (
+              {Platform.OS==='ios' && reports.length>0 && <View style={styles.card}>
+                <Text style={styles.cardTitle}>Segnalazioni visibili · {shown.length}</Text>
+                <SecondaryButton disabled={busy || loading} label="Solo attive" selected={activeOnly} onPress={()=>setActiveOnly(v=>!v)}/>
+                <SecondaryButton disabled={busy || loading} label="Prima le più recenti" selected={newest} onPress={()=>setNewest(v=>!v)}/>
+              </View>}
+              {shown.map((report) => (
                 <View key={report.id} style={styles.card}>
                   <View style={styles.reportHeader}>
                     <View style={styles.categoryCopy}>
