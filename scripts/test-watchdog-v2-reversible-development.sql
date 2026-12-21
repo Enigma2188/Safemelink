@@ -142,7 +142,7 @@ declare c public.safety_watchdog_v2_runner_control%rowtype;
 begin
  select x.* into c from public.safety_watchdog_v2_runner_control x where x.singleton for share;
  if not found or p_user_id is null or c.pilot_user_id is distinct from p_user_id
- or not case when p_consumer then c.consumer_enabled else c.processor_enabled end then return false; end if;
+ or not (case when p_consumer then c.consumer_enabled else c.processor_enabled end) then return false; end if;
  if not pg_try_advisory_xact_lock(hashtextextended('watchdog-owner:'||p_user_id::text,0)) then
    raise exception 'Safety account busy; retry transaction.' using errcode='40001';
  end if;

@@ -1,6 +1,7 @@
+import { IOSNearbyPanel } from '@/components/IOSNearbyPanel';
 import { Ionicons } from '@expo/vector-icons';
 import { type Href, useRouter } from 'expo-router';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/backend/auth/AuthProvider';
@@ -27,7 +28,7 @@ const statusCopy: Record<SOSNetworkAvailabilityStatus, string> = {
 
 export function RadarScreen() {
   const router = useRouter();
-  const { session } = useAuth();
+  const { session,isOffline } = useAuth();
   const network = useSOSNetworkPresence();
   const available = network.enabled && network.status === 'available';
   const isBusy = network.isLoading || network.isSaving;
@@ -149,8 +150,10 @@ export function RadarScreen() {
         ) : network.enabled ? (
           <View style={styles.actionsSection}>
             <Text style={styles.persistenceText}>
-              Su iPhone la posizione di rete si aggiorna con l’app aperta. Non disturbare sospende i nuovi avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.
+              {Platform.OS==='ios'?'La posizione si aggiorna con l’app aperta. Puoi provare gli aggiornamenti in background. ':''}
+              Non disturbare sospende gli avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.
             </Text>
+            {Platform.OS==='ios' && !isBusy && !isOffline && <IOSNearbyPanel key={session.user.id} owner={session.user.id}/>}
             <Pressable
               accessibilityLabel="Sospendi gli avvisi dei vicini"
               accessibilityRole="button"

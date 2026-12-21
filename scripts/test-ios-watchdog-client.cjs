@@ -84,6 +84,8 @@ function fixture() {
 (async () => {
   const f = fixture();
   await assert.rejects(f.service.startCheckpoint(owner, 1, 2), /lost start/);
+  await assert.rejects(f.service.openNotification(owner,{type:'safety_check',watchdogSessionId:sessionId,generation:1}), /attesa/);
+  assert.equal(f.calls.filter(c=>c===request).length,1);
   const recovered = await f.service.recover(owner);
   assert.equal(recovered.session.id, sessionId);
   assert.equal(f.calls.filter((c) => c === request).length, 2, 'lost response retries same request');
@@ -134,8 +136,15 @@ function fixture() {
   const appState = { currentState: 'active' };
   let permission = { granted: false, canAskAgain: false };
   const scheduled = [];
+  const multi = fixture();
+  multi.set({state:{...session,state:'CANCELLED'}});
+  await multi.service.recover(owner);
+  multi.set({state:{...session,id:operation,request_id:sessionId}});
+  assert.equal((await multi.service.recover(owner)).session.id,operation);
+  let visible = true;
   const notifications = load('services/IOSWatchdogNotifications.ts', {
     'expo-notifications': {
+      getAllScheduledNotificationsAsync: async () => visible ? scheduled : [],
       getPermissionsAsync: async () => permission,
       requestPermissionsAsync: async () => { asked++; return { granted: true, canAskAgain: true }; },
       cancelScheduledNotificationAsync: async () => {}, scheduleNotificationAsync: async (value) => scheduled.push(value),
@@ -153,6 +162,13 @@ function fixture() {
   allowedPreference = true; appState.currentState = 'background'; await assert.rejects(notifications.prepare(owner), /Apri/);
   appState.currentState = 'active'; permission = { granted: true, canAskAgain: true };
   await notifications.reconcile(undefined, session); await notifications.reconcile(session, session);
+  assert.equal(scheduled.length,1,'no cancellation gap on repeated recovery');
+  visible=false;
+  await assert.rejects(notifications.reconcile(session,session), /confermato/);
+  visible=true;
+  permission={granted:true,ios:{allowsAlert:false}};
+  await assert.rejects(notifications.prepare(owner), /impostazioni/);
+  await assert.rejects(notifications.reconcile(session,session), /non autorizzato/);
   assert.equal(scheduled[0].identifier, scheduled[1].identifier, 'stable notification identity');
   assert.equal(scheduled[0].content.data.type, 'safety_check');
   permission = { granted: false, canAskAgain: false };

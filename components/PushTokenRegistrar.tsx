@@ -1,12 +1,17 @@
 import { useEffect, useRef } from 'react';
 import * as Notifications from 'expo-notifications';
-import { Alert, AppState, Linking } from 'react-native';
+import { Alert, AppState, Linking, Platform } from 'react-native';
 
 import { useAuth } from '@/backend/auth/AuthProvider';
 import {
   NotificationPermissionError,
   PushNotificationService,
 } from '@/services/PushNotificationService';
+
+let registration:{owner:string;state:string}|undefined;
+export function iosPushStatus(owner:string) {
+  return registration?.owner===owner?registration.state:'non verificata in questa sessione';
+}
 
 const MAX_AUTOMATIC_RETRY_ATTEMPTS = 5;
 
@@ -23,7 +28,12 @@ export function PushTokenRegistrar() {
     }
 
     let isCurrent = true;
+    const report=(state:string)=>{
+      if(isCurrent && Platform.OS==='ios')registration={owner:userId,state};
+    };
     let retryAttempt = 0;
+    let registering = false;
+    let refreshPending = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const clearRetry = () => {
@@ -58,6 +68,13 @@ export function PushTokenRegistrar() {
     };
 
     const registerDevice = async (reason: 'login' | 'foreground' | 'token_changed' | 'retry') => {
+      if (!isCurrent) return;
+      if (Platform.OS === 'ios' && registering) {
+        if (reason === 'token_changed') refreshPending = true;
+        return;
+      }
+      registering = true;
+      report('in corso');
       clearRetry();
       if (reason !== 'retry') {
         retryAttempt = 0;
@@ -73,8 +90,9 @@ export function PushTokenRegistrar() {
           return;
         }
 
+        report(token && !refreshPending ? 'confermata in questa sessione' : 'da verificare');
         if (token) {
-          retryAttempt = 0;
+          if (!refreshPending) retryAttempt = 0;
           void PushNotificationService.isSOSChannelSilenced().then((silenced) => {
             if (!isCurrent || !silenced || channelAlertShown.current) return;
             channelAlertShown.current = true;
@@ -100,6 +118,7 @@ export function PushTokenRegistrar() {
           return;
         }
 
+        report('non confermata · verifica rete e notifiche');
         if (error instanceof NotificationPermissionError) {
           if (!permissionAlertShownForUser.current.has(userId)) {
             permissionAlertShownForUser.current.add(userId);
@@ -133,6 +152,13 @@ export function PushTokenRegistrar() {
           reason,
           category: error instanceof Error ? error.name : 'unknown',
         });
+      } finally {
+        registering = false;
+        // A change during the previous upsert must survive request deduplication.
+        if (isCurrent && refreshPending) {
+          refreshPending = false;
+          if (!retryTimer) scheduleRetry();
+        }
       }
     };
 
@@ -153,6 +179,7 @@ export function PushTokenRegistrar() {
 
     return () => {
       isCurrent = false;
+      if(registration?.owner===userId)registration=undefined;
       clearRetry();
       appStateSubscription.remove();
       pushTokenSubscription.remove();

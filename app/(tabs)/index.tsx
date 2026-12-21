@@ -1,3 +1,7 @@
+import { usableCurrentFix, usableHomeFix } from '@/services/IOSHomeFix';
+import { IOSCountdownPanel } from '@/components/IOSCountdownPanel';
+import { countdownEnabled } from '@/services/IOSCountdown';
+import { IOSNearbyPanel } from '@/components/IOSNearbyPanel';
 import { renewal, type Consent } from '@/services/IOSRearm';
 import { IOSLocalCheck } from '@/services/IOSLocalCheck';
 import { IOSLocalChecks } from '@/components/IOSLocalChecks';
@@ -370,8 +374,9 @@ export default function HomeScreen() {
     const sub=AppState.addEventListener('change',state=>{if(state!=='active')reset();});
     return ()=>{reset();sub.remove();};
   },[userId,isHomeFocused,isOffline,drawerVisible]);
+  const [musicFilter,setMusicFilter]=useState(false);
   const [voiceDraft,setVoiceDraft] = useState({owner:'',phrase:''});
-  useEffect(()=>{setVoiceDraft({owner:'',phrase:''});setVoiceOpen(false);},[userId]);
+  useEffect(()=>{setMusicFilter(false);setVoiceDraft({owner:'',phrase:''});setVoiceOpen(false);},[userId]);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>('complete');
   const [activePanel, setActivePanel] = useState<HomePanel>('home');
@@ -1327,6 +1332,10 @@ export default function HomeScreen() {
         return;
       }
 
+      if (Platform.OS==='ios' && (AppState.currentState!=='active' ||
+          !usableCurrentFix(location, Date.now()))) {
+        throw Error('Posizione non recente o poco precisa. Verifica Posizione precisa e riprova.');
+      }
       const savedLocation = await GoHomeStorage.saveHomeLocation(actionUserId, location);
 
       if (
@@ -2581,6 +2590,7 @@ export default function HomeScreen() {
       ) : null}
       {Platform.OS === 'ios' && voiceOpen && status === 'idle' && activePanel === 'home' ? (
         <IOSVoicePanel key={userId ?? 'guest'}
+          filter={musicFilter} setFilter={setMusicFilter}
           phrase={voiceDraft.owner===userId ? voiceDraft.phrase : ''}
           setPhrase={phrase=>setVoiceDraft({owner:userId??'',phrase})}
           enabled={!!userId && !isInitializing && !isSubmitting && !isOffline && isHomeFocused && !drawerVisible && checkpointStatus === 'idle' && goHomeStatus === 'idle'}
@@ -2638,7 +2648,8 @@ export default function HomeScreen() {
                 sosNetwork.enabled ? 'Non disturbare' : 'Attivare la rete?',
                 sosNetwork.enabled
                   ? 'Sospendi gli avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.'
-                  : 'Su iPhone la posizione per gli SOS dei vicini si aggiorna con l’app aperta. La disponibilità scade se la posizione non viene aggiornata.',
+                  : Platform.OS==='ios' ? 'La posizione si aggiorna con l’app aperta. Puoi scegliere una prova GPS in background di un’ora. Senza aggiornamenti la disponibilità scade.'
+                  : 'La disponibilità scade se la posizione non viene aggiornata.',
                 [{ text: 'Annulla', style: 'cancel' },
                   { text: sosNetwork.enabled ? 'Sospendi' : 'Attiva', onPress: () => void toggleSOSNetwork() }],
               )}
@@ -2660,6 +2671,8 @@ export default function HomeScreen() {
               </Text>
             </Pressable>
           </View>
+          {Platform.OS==='ios' && userId && sosNetwork.enabled && !sosNetwork.isSaving && !isOffline && isHomeFocused &&
+            <IOSNearbyPanel key={userId} owner={userId}/>}
         </View>
       )}
 
@@ -2757,14 +2770,17 @@ export default function HomeScreen() {
           setTransport={mode=>void selectGoHomeTransportMode(mode)} configureHome={confirmHomeLocationChange}
           home={()=>openPanel('home')}
           sos={()=>{if(activeUserIdRef.current===userId && statusRef.current==='idle'){openPanel('home');startSOSCountdown('manual');}}}
-          estimate={async()=>{
+          estimate={async(mode)=>{
             if(!homeLocation)throw new Error('home');
             const position=await LocationService.getCurrentLocation({timeoutMs:INTERACTIVE_LOCATION_TIMEOUT_MS,allowLastKnownLocation:false});
-            if(activeUserIdRef.current!==userId)throw new Error('account');
-            return estimateGoHomeMinutes(calculateDistanceKm(position,homeLocation),goHomeTransportMode);
+            if(activeUserIdRef.current!==userId || !isHomeFocused || AppState.currentState!=='active')throw new Error('account');
+            if(!usableHomeFix(position,homeLocation,Date.now()))throw new Error('gps');
+            return estimateGoHomeMinutes(calculateDistanceKm(position,homeLocation),mode);
           }}/>
       )}
       {Platform.OS==='ios' && isHomeFocused && status==='idle' && activePanel==='home' && !voiceOpen && <IOSPermissions/>}
+      {countdownEnabled() && userId && status==='idle' && isHomeFocused && activePanel==='home' && !voiceOpen &&
+        <IOSCountdownPanel key={userId} owner={userId} offline={isOffline || isSubmitting || isInitializing} refresh={loadSOSData}/>}
       {isIOSWatchdogEnabled() && userId && (activePanel === 'checkpoint' || activePanel === 'goHome') ? (
         <IOSWatchdogPanel key={`${userId}:${activePanel}`} userId={userId}
           mode={activePanel === 'checkpoint' ? 'CHECKPOINT' : 'HOME_RETURN'} blocked={isOffline || status !== 'idle'}

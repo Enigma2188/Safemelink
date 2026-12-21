@@ -50,6 +50,7 @@ async function read(userId: string): Promise<Pending | null> {
   p.config.repeatIntervalMinutes ??= p.config.durationMinutes;
   if (!isSOSOperationUUID(p.requestId)) throw new Error('Identita watchdog locale non valida.');
   validateWatchdogConfig(p.config);
+  if (p.config.mode==='SOS_COUNTDOWN' && !p.session) throw new Error('Recuperare il countdown dal server.');
   if (p.session) parseWatchdogSession(p.session, userId);
   if (p.action && (!['confirm', 'cancel'].includes(p.action.kind) || !Number.isInteger(p.action.generation) || p.action.generation < 1)) {
     throw new Error('Azione watchdog locale non valida.');
@@ -91,7 +92,7 @@ async function retain(userId: string, pending: Pending, session: IOSWatchdogSess
 async function recover(userId: string): Promise<IOSWatchdogSnapshot | null> {
   await owner(userId);
   const pending = await read(userId);
-  if (pending) {
+  if (pending && (!pending.session || isWatchdogActive(pending.session) || pending.action)) {
     // A lost start response reuses the durable request. No new generation/UUID.
     const session = pending.session
       ? await bounded((signal) => IOSWatchdogRepository.get(userId, pending.session!.id, signal))
@@ -100,7 +101,10 @@ async function recover(userId: string): Promise<IOSWatchdogSnapshot | null> {
     return retain(userId, pending, session);
   }
   const session = await bounded((signal) => IOSWatchdogRepository.discover(userId, signal));
-  if (!session) return null;
+  if (!session) {
+    if (pending) throw new Error('Storico watchdog non confermato dal server.');
+    return null;
+  }
   return retain(userId, { requestId: session.request_id,
     config: { mode: session.mode, durationMinutes: session.duration_minutes, repeatIntervalMinutes: session.repeat_interval_minutes, repeatTotal: session.repeat_total } }, session);
 }
@@ -144,6 +148,7 @@ function transition(userId: string, sessionId: string, generation: number, kind:
     const current = await bounded((signal) => IOSWatchdogRepository.get(userId, sessionId, signal));
     if (!current) throw new Error('Sessione watchdog non disponibile.');
     if (generation !== current.generation || !isWatchdogActive(current)) return retain(userId, pending, current);
+    if(current.mode==='SOS_COUNTDOWN' && kind==='confirm') throw new Error('Countdown non confermabile.');
     // Never let retry of confirmation generation N consume generation N+1.
     const action: Action = { kind, generation };
     const intent = { ...pending, action };
@@ -175,16 +180,14 @@ export const IOSWatchdogRuntime = {
       const payload = parseWatchdogNotification(data);
       if (!payload) throw new Error('Avviso watchdog non valido.');
       // The payload is a hint, NEVER authority. Owner + generation come from RPC.
-      const session = await bounded((signal) => IOSWatchdogRepository.get(userId, payload.sessionId, signal));
-      if (!session) throw new Error('Sessione watchdog non disponibile.');
+      // An old push must never replace a durable, unacknowledged start.
       const pending = await read(userId);
-      if (pending?.session && isWatchdogActive(pending.session) && pending.session.id !== session.id) {
+      if (pending && !pending.session) throw new Error('Avvio in attesa di verifica. Riapri la protezione.');
+      const latest = await recover(userId);
+      if (!latest || latest.session.id !== payload.sessionId) {
         throw new Error('Avviso storico diverso dalla sessione corrente.');
       }
-      return retain(userId, pending?.requestId === session.request_id ? pending : {
-        requestId: session.request_id,
-        config: { mode: session.mode, durationMinutes: session.duration_minutes, repeatIntervalMinutes: session.repeat_interval_minutes, repeatTotal: session.repeat_total },
-      }, session);
+      return latest;
     });
   },
 };

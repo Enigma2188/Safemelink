@@ -1,5 +1,8 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { stopNearby } from '@/services/IOSNearby';
+import { IOSCountdown, countdownEnabled } from '@/services/IOSCountdown';
+import { IOSCanonicalSOSService } from '@/services/IOSCanonicalSOSService';
 import { IOSLocalCheck } from '@/services/IOSLocalCheck';
 import { Alert, AppState, Platform } from 'react-native';
 
@@ -368,6 +371,11 @@ export function AuthProvider({ children }: PropsWithChildren) {
         try {
           if (session) {
             if (isIOSCanonicalSOSEnabled()) await IOSLogoutSafety.prepare(session.user.id);
+            if(countdownEnabled()){
+              const pending=await IOSCountdown.reconcile(session.user.id,(id,op)=>IOSCanonicalSOSService.adoptWatchdog(id,op));
+              if(pending && pending.state!=='CANCELLED')throw Error('Verifica il conto alla rovescia prima di uscire.');
+            }
+            if(Platform.OS==='ios')await stopNearby();
             const cleanupResults = await Promise.allSettled([
               ...(Platform.OS==='ios' ? [IOSLocalCheck.cancel(session.user.id)] : []),
               RadarService.deactivatePresence(),

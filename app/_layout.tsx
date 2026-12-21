@@ -1,7 +1,7 @@
 import { DarkTheme, DefaultTheme, ThemeProvider } from '@react-navigation/native';
 import { Redirect, type Href, Stack, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, View, Platform } from 'react-native';
 import 'react-native-reanimated';
 import '@/services/SOSNetworkBackgroundTask';
 import '@/services/SOSLiveLocationBackgroundTask';
@@ -13,6 +13,8 @@ import { PushTokenRegistrar } from '@/components/PushTokenRegistrar';
 import { SOSNotificationCenter } from '@/components/SOSNotificationCenter';
 import { SOSNetworkPresenceProvider } from '@/components/SOSNetworkPresenceProvider';
 import { VoiceProtectionLifecycle } from '@/components/VoiceProtectionLifecycle';
+import { IOSNearbyLifecycle } from '@/components/IOSNearbyLifecycle';
+import { IOSReminderResponse } from '@/components/IOSReminderResponse';
 import { IOSWatchdogLifecycle } from '@/components/IOSWatchdogLifecycle';
 import { isIOSWatchdogEnabled } from '@/services/IOSWatchdogGate';
 import { useColorScheme } from '@/hooks/use-color-scheme';
@@ -74,6 +76,8 @@ function RootNavigator() {
     <AuthProvider>
       <SOSNetworkPresenceProvider>
         <PushTokenRegistrar />
+        {Platform.OS==='ios' && <IOSNearbyLifecycle />}
+        {Platform.OS==='ios' && !isIOSWatchdogEnabled() && <IOSReminderResponse />}
         <VoiceProtectionLifecycle />
         {isIOSWatchdogEnabled() && <IOSWatchdogLifecycle />}
         <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>

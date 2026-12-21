@@ -12,6 +12,7 @@ async function tokenFor(userId: string) {
 }
 export const IOSWatchdogRepository = {
   async start(userId: string, requestId: string, config: IOSWatchdogConfig, signal: AbortSignal) {
+    if(config.mode==='SOS_COUNTDOWN') throw new Error('Usa il conto alla rovescia dedicato.');
     const token = await tokenFor(userId);
     const { data, error } = await requireSupabaseClient().rpc('start_my_safety_watchdog_v2', {
       p_request_id: requestId, p_mode: config.mode, p_duration_minutes: config.durationMinutes,

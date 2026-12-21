@@ -1,3 +1,4 @@
+import { lockStatus } from '@/services/IOSLockProbe';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { AppState, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
@@ -10,8 +11,17 @@ export function IOSLiveStatus({owner,id}:{owner:string;id:string}) {
   const [pending,setPending]=useState(false);
   const [error,setError]=useState(false);
   useEffect(()=>{
-    const t=setInterval(()=>setNow(Date.now()),5000);
-    return ()=>clearInterval(t);
+    let t:ReturnType<typeof setInterval>;
+    const resume=()=>{
+      clearInterval(t);
+      if(AppState.currentState==='active'){
+        setNow(Date.now());
+        t=setInterval(()=>setNow(Date.now()),5000);
+      }
+    };
+    resume();
+    const sub=AppState.addEventListener('change',resume);
+    return ()=>{sub.remove();clearInterval(t);};
   },[]);
   const current=snapshot?.userId===owner && snapshot.sosId===id ? snapshot : null;
   const age=(ms:number)=>Math.max(0,Math.floor((now-ms)/1000));
@@ -42,8 +52,7 @@ export function IOSPermissions(){
         const [notification,fg,bg,gps]=await Promise.all([Notifications.getPermissionsAsync(),
           Location.getForegroundPermissionsAsync(),Location.getBackgroundPermissionsAsync(),Location.hasServicesEnabledAsync()]);
         if(n===request)setSummary([
-          'Avvisi '+(notification.granted && notification.ios?.allowsAlert!==false?'consentiti':'limitati'),
-          'Suoni '+(notification.ios?.allowsSound===true?'consentiti':'da verificare'),
+          lockStatus(notification),
           'Posizione '+(!gps?'disattivata':!fg.granted?'negata':bg.granted?'sempre':'in uso'),
           'Per gli SOS verifica Posizione precisa nelle impostazioni'
         ].join('   ·   '));

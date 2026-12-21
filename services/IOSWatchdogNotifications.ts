@@ -12,7 +12,7 @@ export const IOSWatchdogNotifications = {
     if (!await SafetyNotificationPreferenceStorage.get(userId)) throw new Error('Attiva gli avvisi di sicurezza prima di avviare la sessione.');
     let permission = await Notifications.getPermissionsAsync();
     if (!permission.granted && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync();
-    if (!permission.granted) throw new Error('Abilita le notifiche nelle impostazioni iOS prima di avviare la sessione.');
+    if (!permission.granted || permission.ios?.allowsAlert === false) throw new Error('Abilita le notifiche nelle impostazioni iOS prima di avviare la sessione.');
   },
   async cancel(s: IOSWatchdogSession) {
     if (Platform.OS !== 'ios' || !isIOSWatchdogEnabled()) return;
@@ -24,11 +24,16 @@ export const IOSWatchdogNotifications = {
       await this.cancel(previous);
     }
     if (!isWatchdogActive(current) || Date.parse(current.next_check_at) <= Date.now()) return;
-    if (!await SafetyNotificationPreferenceStorage.get(current.user_id) || !(await Notifications.getPermissionsAsync()).granted) {
+    const permission = await Notifications.getPermissionsAsync();
+    if (!await SafetyNotificationPreferenceStorage.get(current.user_id) || !permission.granted || permission.ios?.allowsAlert === false) {
       throw new Error('Avviso locale non autorizzato; stato server da verificare.');
     }
     // Stable identifier replaces a pending prompt; local delivery is only UX.
-    await Notifications.cancelScheduledNotificationAsync(identifier(current));
+    const id = identifier(current);
+    const scheduled = async () => (await Notifications.getAllScheduledNotificationsAsync())
+      .some(entry => entry.identifier === id);
+    if (previous?.id === current.id && previous.generation === current.generation &&
+        previous.next_check_at === current.next_check_at && await scheduled()) return;
     await Notifications.scheduleNotificationAsync({
       identifier: identifier(current),
       content: { title: current.mode === 'CHECKPOINT' ? 'Checkpoint' : 'Torno a casa',
@@ -36,5 +41,6 @@ export const IOSWatchdogNotifications = {
         data: { type: 'safety_check', watchdogSessionId: current.id, generation: current.generation } },
       trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(current.next_check_at) },
     });
+    if (!await scheduled()) throw new Error('iOS non ha confermato il promemoria.');
   },
 };

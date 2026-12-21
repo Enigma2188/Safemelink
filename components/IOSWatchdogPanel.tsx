@@ -50,6 +50,13 @@ export function IOSWatchdogPanel(props: Props) {
     const timer = setTimeout(() => setNow(Date.now()), 1000);
     return () => clearTimeout(timer);
   }, [now, snapshot]);
+  const overdue=!!snapshot && Date.parse(snapshot.session.confirmation_deadline_at)<=now;
+  useEffect(()=>{
+    if(!snapshot || !isWatchdogActive(snapshot.session) || props.blocked || busy || error) return;
+    if(!overdue)return;
+    const timeout=setTimeout(()=>{if(current.current && AppState.currentState==='active' && !flight.current)recover();},2500);
+    return ()=>clearTimeout(timeout);
+  },[snapshot,props.blocked,busy,error,recover,overdue]);
   const act = async (operation: () => Promise<IOSWatchdogSnapshot | null>) => {
     if (flight.current || !isIOSWatchdogEnabled()) return;
     flight.current = true; setBusy(true);
@@ -92,9 +99,9 @@ export function IOSWatchdogPanel(props: Props) {
     {snapshot?.actionUnconfirmed ? <Text style={styles.warning}>STOP/conferma non ancora confermato dal server. La sessione non risulta conclusa.</Text> : null}
     {snapshot?.actionRejected ? <Text style={styles.warning}>L’azione precedente non è stata applicata: lo stato server è cambiato.</Text> : null}
     {active ? <>
-      <Text style={styles.text}>{snapshot.session.mode === 'CHECKPOINT' ? 'Checkpoint' : 'Torno a casa'} · controllo {snapshot.session.generation} di {snapshot.session.repeat_total}</Text>
+      <Text style={styles.text}>{snapshot.session.mode==='SOS_COUNTDOWN'?'Conto alla rovescia SOS':snapshot.session.mode === 'CHECKPOINT' ? 'Checkpoint' : 'Torno a casa'} · controllo {snapshot.session.generation} di {snapshot.session.repeat_total}</Text>
       <Text style={styles.text}>Prossimo controllo: {new Date(snapshot.session.next_check_at).toLocaleTimeString()}</Text>
-      {presentation === 'confirmation' ? <>
+      {presentation === 'confirmation' && snapshot.session.mode!=='SOS_COUNTDOWN' ? <>
         <Text style={styles.title}>{snapshot.session.mode === 'HOME_RETURN' ? 'Sei arrivato/a?' : 'Stai bene?'}</Text>
         <Text style={styles.text}>{Math.max(0, Math.ceil((Date.parse(snapshot.session.confirmation_deadline_at) - now) / 1000))} secondi</Text>
         {button(snapshot.session.mode === 'HOME_RETURN' ? 'Sì, sono arrivato/a' : 'Sto bene', () => void act(() => IOSWatchdogRuntime.confirm(userId, snapshot.session.id, snapshot.session.generation)))}

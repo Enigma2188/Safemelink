@@ -81,7 +81,9 @@ async function getCurrentExpoPushToken() {
 
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
-    const requiresAttention = requiresNotificationAttention(notification.request.content.data);
+    const requiresAttention = requiresNotificationAttention(notification.request.content.data) ||
+      (Platform.OS==='ios' && notification.request.identifier==='sml-ios-settings-test' &&
+       notification.request.content.data?.type==='safety_check_test');
 
     return {
       shouldPlaySound: requiresAttention,

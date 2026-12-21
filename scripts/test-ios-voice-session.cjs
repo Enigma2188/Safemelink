@@ -105,8 +105,10 @@ async function renewalTest(){
   const s=mod.createSession(recognizer,()=>true,()=>{},()=>events++,true);
   await s.begin('sos',phrase,now+600000);
   const old=listeners.get('result');
+  const lateEnd=listeners.get('end');
   await tick(55000);
   assert.equal(listeners.size,0);
+  lateEnd(); old(result(phrase)); assert.equal(events,0);
   await tick(1000);
   assert.equal(starts,2);
   old(result(phrase));assert.equal(events,0);

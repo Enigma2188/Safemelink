@@ -1,3 +1,6 @@
+import { IOSBetaInvite } from '@/components/IOSBetaInvite';
+import { IOSDiagnostics } from '@/components/IOSDiagnostics';
+import { scheduleLockProbe } from '@/services/IOSLockProbe';
 import * as Notifications from 'expo-notifications';
 import { useRouter, type Href } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
@@ -96,11 +99,15 @@ export default function SettingsScreen() {
     void Linking.openSettings();
   };
 
-  const sendTestNotification = async () => {
+  const sendTestNotification = async (locked = false) => {
     if (testInFlight || !notificationsEnabled) return;
     setTestInFlight(true);
     setTestMessage(null);
     try {
+      if (locked && Platform.OS === 'ios') {
+        setTestMessage(await scheduleLockProbe());
+        return;
+      }
       const permission = await Notifications.getPermissionsAsync();
       if (!permission.granted) {
         setTestMessage('Autorizza prima gli avvisi nelle impostazioni del telefono.');
@@ -109,6 +116,7 @@ export default function SettingsScreen() {
       }
       await ensureOperationalChannel(SAFETY_NOTIFICATION_CHANNEL_ID, 'Verifiche di sicurezza', Notifications.AndroidImportance.HIGH);
       await Notifications.scheduleNotificationAsync({
+        ...(Platform.OS==='ios'?{identifier:'sml-ios-settings-test'}:{}),
         content: {
           title: 'SafeMeLink — Notifica di prova',
           body: 'Gli avvisi di sicurezza possono essere mostrati su questo telefono.',
@@ -170,10 +178,18 @@ export default function SettingsScreen() {
           <Text style={[styles.status, notificationState !== 'active' && styles.statusWarning]}>{notificationState === 'active' ? '✓ ' : '⚠ '}{notificationLabel}</Text>
           {notificationsEnabled && notificationState !== 'active' ? <Pressable accessibilityRole="button" onPress={openNotificationSettings} style={styles.actionButton}><Text style={styles.actionText}>APRI IMPOSTAZIONI NOTIFICHE</Text></Pressable> : null}
           {notificationsEnabled ? <Pressable accessibilityRole="button" disabled={testInFlight} onPress={() => void sendTestNotification()} style={[styles.secondaryButton, testInFlight && styles.disabledButton]}><Text style={styles.secondaryText}>{testInFlight ? 'PROGRAMMAZIONE…' : 'PROVA NOTIFICA'}</Text></Pressable> : null}
+          {Platform.OS === 'ios' && notificationsEnabled && <>
+            <Pressable accessibilityRole="button" disabled={testInFlight} onPress={()=>void sendTestNotification(true)} style={[styles.secondaryButton,testInFlight && styles.disabledButton]}>
+              <Text style={styles.secondaryText}>PROVA A SCHERMO BLOCCATO · 15 S</Text>
+            </Pressable>
+            <Text style={styles.cardText}>Prova locale senza SOS. Per verificare la ricezione da un altro telefono serve una prova separata.</Text>
+          </>}
           {testMessage ? <Text style={styles.cardText}>{testMessage}</Text> : null}
           <Pressable accessibilityRole="button" onPress={() => void refreshNotificationState()} style={styles.secondaryButton}><Text style={styles.secondaryText}>AGGIORNA STATO</Text></Pressable>
         </View>
 
+        {Platform.OS==='ios' && <IOSDiagnostics key={session?.user.id??'guest'} owner={session?.user.id??''}/>}
+        {Platform.OS==='ios' && <IOSBetaInvite/>}
         <Text style={styles.sectionLabel}>APP</Text>
         <View style={styles.card}>
           <Pressable accessibilityRole="button" onPress={() => router.push('/how-safemelink-works' as Href)} style={styles.linkRow}><Text style={styles.linkText}>Come funziona SafeMeLink</Text><Text style={styles.chevron}>›</Text></Pressable>

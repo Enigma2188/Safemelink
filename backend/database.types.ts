@@ -455,6 +455,7 @@ export type Database = {
         Returns: Json;
       };
       get_my_safety_watchdog_recovery_v2: { Args: Record<string, never>; Returns: Json };
+      my_sos_countdown_r8: { Args: { p_request_id:string; p_action:string; p_issued_at?:string }; Returns: Json };
       start_my_safety_watchdog: {
         Args: { p_request_id: string; p_mode: 'CHECKPOINT' | 'HOME_RETURN'; p_duration_minutes: number; p_repeat_total?: number };
         Returns: Json;
