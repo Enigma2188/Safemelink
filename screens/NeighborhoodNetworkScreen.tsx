@@ -7,6 +7,7 @@ import {
   Platform,
   Pressable,
   RefreshControl,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -272,11 +273,17 @@ export function NeighborhoodNetworkScreen() {
     );
   };
 
+  const updatePresence = () => {
+    if (!userId || !data.discoveryOptIn) return;
+    void runAction(() => NeighborhoodNetworkService.refreshDiscoveryPresence(userId),
+      'Posizione aggiornata. Ora chiedi al tuo amico di avviare la ricerca e poi premi Aggiorna per leggere gli inviti.');
+  };
+
   const inviteNearby = () => {
     if (!userId || !data.network) return;
     void runAction(
       () => NeighborhoodNetworkService.inviteNearby(userId, data.network!.network_id),
-      'Ricerca completata. Eventuali inviti sono stati inviati alle persone disponibili nelle vicinanze.',
+      'Ricerca completata. Non mostriamo nomi né conteggi. Chiedi al tuo amico di premere Aggiorna. Se non vede l’invito, usa il codice NQ- senza attendere la prossima ricerca.',
     );
   };
 
@@ -407,7 +414,7 @@ export function NeighborhoodNetworkScreen() {
           {userId && !loading && (!data.network || activeTab === 'invites') ? (
             <Section title="Inviti da reti vicine">
               <Text style={styles.body}>
-                Se scegli di renderti disponibile, potrai ricevere inviti da Reti di quartiere vicine. La posizione è approssimata, privata e aggiornata solo quando apri questa schermata.
+                Se scegli di renderti disponibile, potrai ricevere inviti da Reti di quartiere vicine. La posizione è approssimata e privata. Si aggiorna qui quando apri la schermata o premi Aggiorna posizione.
               </Text>
               <View style={styles.preferenceRow}>
                 <Text style={styles.itemTitle}>Disponibile agli inviti</Text>
@@ -418,6 +425,7 @@ export function NeighborhoodNetworkScreen() {
                   value={data.discoveryOptIn}
                 />
               </View>
+              {data.discoveryOptIn && <PrimaryButton disabled={busy} label="AGGIORNA POSIZIONE PER GLI INVITI" onPress={updatePresence} />}
               <Text style={styles.itemMeta}>Puoi disattivare questa scelta in qualsiasi momento.</Text>
             </Section>
           ) : null}
@@ -465,11 +473,19 @@ export function NeighborhoodNetworkScreen() {
             <>
               <Section title="Fatti invitare">
                 <Text style={styles.body}>
-                  Genera un codice temporaneo e comunicalo volontariamente all’amministratore della rete.
+                  Genera il codice NQ- e invialo solo all’amministratore. Non serve il GPS. Dopo il suo invito premi Aggiorna e poi Accetta.
                 </Text>
                 {myInviteToken ? (
                   <View style={styles.tokenCard}>
                     <Text selectable style={styles.tokenText}>{myInviteToken.invite_token}</Text>
+                    <PrimaryButton label="CONDIVIDI CODICE" disabled={busy} onPress={() => {
+                      if (!(Date.parse(myInviteToken.expires_at) > Date.now())) {
+                        setMessage('Codice scaduto. Generane uno nuovo.');
+                        return;
+                      }
+                      void Share.share({ message: myInviteToken.invite_token }).catch(() =>
+                        Alert.alert('Condivisione non riuscita', 'Tieni premuto sul codice per copiarlo.'));
+                    }} />
                     <Text style={styles.itemMeta}>
                       Valido fino al {new Date(myInviteToken.expires_at).toLocaleString('it-IT')} e utilizzabile una sola volta.
                     </Text>
@@ -558,6 +574,7 @@ export function NeighborhoodNetworkScreen() {
 
               {isAdmin && activeTab === 'invites' ? (
                 <Section title="Invita utenti Safe vicini">
+                  <Text style={styles.body}>Vuoi invitare un amico specifico? Usa Invita con codice qui sotto. Per la ricerca vicini chiedigli prima di attivare Disponibile agli inviti e aggiornare la posizione.</Text>
                   <Text style={styles.body}>Cerca una volta le persone che hanno scelto di ricevere inviti entro circa 500 metri. Non vedrai nomi, posizioni o il numero di persone trovate.</Text>
                   <PrimaryButton disabled={busy} label={busy ? 'RICERCA IN CORSO…' : 'INVITA UTENTI SAFE VICINI'} onPress={inviteNearby} />
                   <Text style={styles.itemMeta}>Per tutelare la privacy, puoi ripetere la ricerca dopo 30 minuti.</Text>
@@ -566,7 +583,7 @@ export function NeighborhoodNetworkScreen() {
 
               {isAdmin && activeTab === 'invites' ? (
                 <Section title="Invita con codice">
-                  <Text style={styles.body}>Inserisci il codice temporaneo NQ-… che la persona ha scelto di condividere. Non usare il codice pubblico del profilo.</Text>
+                  <Text style={styles.body}>Chiedi al tuo amico di aprire Rete di quartiere → Fatti invitare → Genera codice invito. Incolla qui il codice NQ- che ti manda. Il codice SML- serve per i contatti fidati.</Text>
                   <TextInput
                     accessibilityLabel="Codice temporaneo Rete di quartiere"
                     autoCapitalize="characters"

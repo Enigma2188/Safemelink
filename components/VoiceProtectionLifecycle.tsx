@@ -51,6 +51,7 @@ export function VoiceProtectionLifecycle() {
   const recognitionAccountRef = useRef<string | null>(null);
   const recoveryVerifiedRef = useRef(false);
   const nativeDiagnosticsRef = useRef(new Set<string>());
+  const healthCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
   const partialMatchAt = useRef<number | null>(null);
   if (!recognitionOwnerRef.current) recognitionOwnerRef.current = ++recognitionOwnerSequence;
   activeUserIdRef.current = userId;
@@ -87,6 +88,8 @@ export function VoiceProtectionLifecycle() {
   }, []);
 
   const stopRecognition = useCallback(() => {
+    if (healthCheck.current) clearTimeout(healthCheck.current);
+    healthCheck.current = null;
     recognitionGenerationRef.current += 1;
     partialMatchAt.current = null;
     nativeDiagnosticsRef.current.clear();
@@ -338,7 +341,7 @@ export function VoiceProtectionLifecycle() {
       ExpoSpeechRecognitionModule.start({
         lang: 'it-IT',
         interimResults: true,
-        maxAlternatives: 3,
+        maxAlternatives: passphrase.length >= 6 && !passphrase.includes(' ') ? 5 : 3,
         contextualStrings: [storedSettings.passphrase],
         continuous: true,
         requiresOnDeviceRecognition: true,
@@ -348,6 +351,19 @@ export function VoiceProtectionLifecycle() {
           safemelinkGeneration: recognitionOwnerRef.current + ':' + recognitionGeneration,
         } as unknown as ExpoSpeechRecognitionOptions['androidIntentOptions'],
       });
+      // One bounded check after resuming. Some engines silently stop after start.
+      if (closeRecheck !== null && current()) {
+        healthCheck.current = setTimeout(async () => {
+          healthCheck.current = null;
+          if (!current() || !recognitionConfirmedRef.current || sosRequestedForSessionRef.current) return;
+          const state = await withSafetyTimeout(ExpoSpeechRecognitionModule.getStateAsync(), 'voice_state', 2000).catch(() => null);
+          if (!current() || !recognitionConfirmedRef.current || sosRequestedForSessionRef.current ||
+              state !== 'inactive' || VoiceProtectionRuntime.getScheduledSOS(targetUserId)) return;
+          stopRecognition();
+          VoiceProtectionRuntime.setRecognitionState(targetUserId, 'retrying');
+          await startSession(targetUserId, true);
+        }, 4000);
+      }
     } catch {
       recognitionStartedRef.current = false;
       console.warn('[VoiceProtection] avvio ascolto protetto fallito', {
@@ -442,8 +458,13 @@ export function VoiceProtectionLifecycle() {
     let matches: boolean;
     if (event.isFinal) {
       consecutiveFailuresRef.current = 0;
+      const elapsed = partialMatchAt.current === null ? -1 : now - partialMatchAt.current;
       partialMatchAt.current = null;
       matches = event.results.slice(0, 3).some(result => containsPhrase(result.transcript ?? ''));
+      // Extra alternatives require a prior primary match and an isolated exact word.
+      if (!matches && expected.length >= 6 && !expected.includes(' ') && elapsed >= 250 && elapsed <= 2000) {
+        matches = event.results.slice(3, 5).some(r => normalizePassphrase(r.transcript ?? '') === expected);
+      }
     } else {
       // Music can delay the end of an utterance. Require the complete phrase
       // in two consecutive primary hypotheses, both from this native session.
@@ -621,6 +642,20 @@ export function VoiceProtectionLifecycle() {
         void startRecognition(executionUserId, true, closed ? 0 : null);
       }, 1_500);
     };
+    const removeCancel = VoiceProtectionRuntime.onCountdownCancelled((owner) => {
+      if (disposed || owner !== activeUserIdRef.current || !shouldListenRef.current ||
+          sosSuspendedRef.current || VoiceProtectionRuntime.isRecognitionStopped(owner)) return;
+      stopRecognition();
+      VoiceProtectionRuntime.setRecognitionState(owner, 'retrying');
+      // Keep the original anti-repeat window, discard queued audio and verify before resuming.
+      const delay = Math.min(VOICE_TRIGGER_COOLDOWN_MS, Math.max(1500,
+        lastVoiceTriggerAtRef.current + VOICE_TRIGGER_COOLDOWN_MS - Date.now()));
+      postSOSRecoveryTimerRef.current = setTimeout(() => {
+        postSOSRecoveryTimerRef.current = null;
+        if (disposed || owner !== activeUserIdRef.current || VoiceProtectionRuntime.isRecognitionStopped(owner)) return;
+        void startRecognition(owner, true, 0);
+      }, delay);
+    });
     const removeSOSClosedListener = VoiceProtectionRuntime.onSOSClosed((executionUserId) => {
       recoverAfterSOS(executionUserId, true);
     });
@@ -667,6 +702,7 @@ export function VoiceProtectionLifecycle() {
       removeSettingsListener();
       removeStopListener();
       removeSOSExecutionListener();
+      removeCancel();
       removeSOSClosedListener();
       removeSOSFailedListener();
       clearPostSOSRecoveryTimer();

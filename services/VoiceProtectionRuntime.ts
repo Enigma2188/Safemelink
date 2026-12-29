@@ -20,6 +20,7 @@ type SOSClosedListener = (userId: string) => void;
 export const VOICE_SOS_COUNTDOWN_MS = 10_000;
 
 const settingsChangedListeners = new Set<SettingsChangedListener>();
+const countdownCancelled = new Set<SOSRequestListener>();
 const sosRequestListeners = new Set<SOSRequestListener>();
 const recognitionStartedListeners = new Set<RecognitionStartedListener>();
 const sosExecutionStartedListeners = new Set<SOSExecutionListener>();
@@ -181,7 +182,7 @@ export const VoiceProtectionRuntime = {
   requestSOS(userId: string) {
     VoiceProtectionRuntime.invalidateVoiceLab();
     const now = Date.now();
-    if (now < sosRequestLockedUntil || activeVoiceEmergencies.has(userId) || sosExecutionInFlight) {
+    if (scheduledSOS || now < sosRequestLockedUntil || activeVoiceEmergencies.has(userId) || sosExecutionInFlight) {
       console.info('[VoiceProtection] richiesta SOS duplicata ignorata');
       return false;
     }
@@ -207,7 +208,9 @@ export const VoiceProtectionRuntime = {
     const pendingUserId = pendingSOSUserId;
     if (pendingUserId) {
       pendingSOSUserId = null;
+      const pendingCountdown = scheduledSOS;
       queueMicrotask(() => {
+        if (!pendingCountdown || scheduledSOS !== pendingCountdown) return;
         if (sosRequestListeners.has(listener)) {
           listener(pendingUserId);
         } else if (!pendingSOSUserId) {
@@ -225,13 +228,20 @@ export const VoiceProtectionRuntime = {
     return scheduledSOS?.userId === userId ? { ...scheduledSOS } : null;
   },
 
+  onCountdownCancelled(listener: SOSRequestListener) {
+    countdownCancelled.add(listener);
+    return () => { countdownCancelled.delete(listener); };
+  },
+
   cancelScheduledSOS(userId: string) {
     if (sosExecutionInFlight) {
       return false;
     }
     if (scheduledSOS?.userId === userId) {
       scheduledSOS = null;
+      if (pendingSOSUserId === userId) pendingSOSUserId = null;
       signalBackgroundTask();
+      countdownCancelled.forEach(listener => listener(userId));
     }
     return true;
   },

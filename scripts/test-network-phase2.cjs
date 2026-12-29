@@ -52,7 +52,7 @@ assert.match(screen, /'Segnalazione pubblicata\.'[\s\S]*setPublishMessage/);
 assert.match(screen, /setDescription\(''\)/);
 assert.match(screen, /await load\(false\)/);
 assert.match(screen, /if \(actionRef\.current \|\| !userId\) return/);
-assert.match(screen, /La posizione mostrata è sempre approssimativa/);
+assert.match(screen, /Le segnalazioni mostrano il nickname e la zona approssimativa\./);
 assert.match(screen, /Zona approssimativa/);
 assert.doesNotMatch(screen, /formatDistance|distanceBucketMeters/);
 assert.match(screen, /error instanceof BackendError/);
