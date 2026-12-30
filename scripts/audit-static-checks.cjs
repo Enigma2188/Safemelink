@@ -1120,13 +1120,13 @@ check('Voice recognition has single continuous ownership and bounded restart', (
   assert.doesNotMatch(voiceProtectionScreen, /useSpeechRecognitionEvent|runVoiceTest|testTranscript/);
   assert.equal(
     (voiceProtectionLifecycle.match(/useSpeechRecognitionEvent\(/g) ?? []).length,
-    5,
+    8,
     'count every listener call, including nonliteral or differently quoted calls',
   );
   assert.deepEqual(
     [...voiceProtectionLifecycle.matchAll(/useSpeechRecognitionEvent\(\s*(['"])([^'"]+)\1/g)]
       .map((match) => match[2]).sort(),
-    ['end', 'error', 'nomatch', 'result', 'start'],
+    ['end', 'error', 'nomatch', 'result', 'speechend', 'speechstart', 'start', 'volumechange'],
     'one listener per native event, including the R4 segment reset',
   );
   assert.match(voiceProtectionService, /TASK_MAX_SLEEP_MS = 60_000/);

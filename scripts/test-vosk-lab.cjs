@@ -8,6 +8,37 @@ const load = (p, deps, extra = {}) => {
   vm.runInNewContext(compile(p), { exports, require: n => { assert.ok(n in deps, n); return deps[n]; }, console, setTimeout, clearTimeout, ...extra });
   return exports;
 };
+// Check the guard in the actual start function, not later health-monitor reads.
+function assertLabGate(source) {
+  const tree = ts.createSourceFile('lifecycle.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let session;
+  const findSession = node => {
+    if (ts.isFunctionExpression(node) && node.name?.text === 'startSession') session = node;
+    ts.forEachChild(node, findSession);
+  };
+  findSession(tree);
+  assert.ok(session, 'Native start session must exist');
+  const starts = [];
+  const findStart = node => {
+    if (ts.isCallExpression(node) && node.expression.getText(tree) === 'ExpoSpeechRecognitionModule.start') starts.push(node);
+    ts.forEachChild(node, findStart);
+  };
+  findStart(session.body);
+  assert.equal(starts.length, 1, 'Check every native start in this session');
+  const guard = session.body.statements.filter(node => ts.isIfStatement(node) && !node.elseStatement &&
+    node.expression.getText(tree) === 'VoiceProtectionRuntime.isMicrophoneReservedForLab?.()' &&
+    ts.isReturnStatement(node.thenStatement) && !node.thenStatement.expression && node.end < starts[0].getStart(tree)).at(-1);
+  assert.ok(guard, 'Lab reservation must return before native start');
+  // An earlier check before asynchronous permission reads is not sufficient.
+  const interveningAwaits = [];
+  const findAwait = node => {
+    if (ts.isAwaitExpression(node) && node.getStart(tree) >= guard.end && node.end <= starts[0].getStart(tree)) interveningAwaits.push(node);
+    ts.forEachChild(node, findAwait);
+  };
+  findAwait(session.body);
+  assert.equal(interveningAwaits.length, 0, 'Recheck lab reservation after asynchronous reads');
+  return guard;
+}
 async function run() {
   const runtime = load('services/VoiceProtectionRuntime.ts', {
     '@/storage/VoiceSOSRecoveryStorage': { VoiceSOSRecoveryStorage: { save: async () => {} } },
@@ -41,7 +72,10 @@ async function run() {
   const service = fs.readFileSync('services/VoiceProtectionService.ts', 'utf8');
   const lifecycle = fs.readFileSync('components/VoiceProtectionLifecycle.tsx', 'utf8');
   assert.match(service, /voiceRequested && VoiceProtectionRuntime.isMicrophoneReservedForLab/);
-  assert.ok(lifecycle.lastIndexOf('isMicrophoneReservedForLab') < lifecycle.indexOf('ExpoSpeechRecognitionModule.start('));
+  const gate = assertLabGate(lifecycle);
+  assertLabGate(lifecycle + '\n// Later monitor: isMicrophoneReservedForLab\n');
+  assert.throws(() => assertLabGate(lifecycle.slice(0, gate.getStart()) + lifecycle.slice(gate.end)),
+    /Lab reservation|Recheck lab reservation/, 'Removing the final guard must fail');
   const java = fs.readFileSync('modules/safemelink-vosk-lab/android/src/enabled/java/com/tiziano/safemelink/vosklab/VoskLabService.java', 'utf8');
   assert.doesNotMatch(java, /SmsManager|SOSService|sendTextMessage|https?:\/\/|Log\./);
   assert.doesNotMatch(java, /onPause\(/);

@@ -51,6 +51,9 @@ export function VoiceProtectionLifecycle() {
   const recognitionAccountRef = useRef<string | null>(null);
   const recoveryVerifiedRef = useRef(false);
   const nativeDiagnosticsRef = useRef(new Set<string>());
+  // Session-local timing only. Audio energy alone never implies a stalled decoder.
+  const speechProgress = useRef<{ started: number | null; unanswered: number[] }>({ started: null, unanswered: [] });
+  const audioPulse = useRef({ count: 0, last: 0 });
   const healthCheck = useRef<ReturnType<typeof setTimeout> | null>(null);
   const partialMatchAt = useRef<number | null>(null);
   if (!recognitionOwnerRef.current) recognitionOwnerRef.current = ++recognitionOwnerSequence;
@@ -58,7 +61,7 @@ export function VoiceProtectionLifecycle() {
   // The local Android config plugin tags events at native emission time.
   // Events from a previous recognizer (including already queued bridge events)
   // are never authority for the current owner/generation.
-  const isCurrentNativeEvent = (event: unknown, kind: 'start' | 'result' | 'nomatch' | 'error' | 'end') => {
+  const isCurrentNativeEvent = (event: unknown, kind: 'start' | 'result' | 'nomatch' | 'error' | 'end' | 'volumechange' | 'speechstart' | 'speechend') => {
     const generation = (event as { safemelinkGeneration?: unknown } | null)?.safemelinkGeneration;
     const accepted = recognitionAccountRef.current === activeUserIdRef.current && typeof generation === 'string' &&
       generation === recognitionOwnerRef.current + ':' + recognitionGenerationRef.current;
@@ -326,6 +329,8 @@ export function VoiceProtectionLifecycle() {
 
     if (VoiceProtectionRuntime.isMicrophoneReservedForLab?.()) return;
     partialMatchAt.current = null;
+    speechProgress.current = { started: null, unanswered: [] };
+    audioPulse.current = { count: 0, last: 0 };
     recognitionStartedRef.current = true;
     recognitionAccountRef.current = targetUserId;
     recognitionConfirmedRef.current = false;
@@ -344,6 +349,7 @@ export function VoiceProtectionLifecycle() {
         maxAlternatives: passphrase.length >= 6 && !passphrase.includes(' ') ? 5 : 3,
         contextualStrings: [storedSettings.passphrase],
         continuous: true,
+        volumeChangeEventOptions: { enabled: true, intervalMillis: 5000 },
         requiresOnDeviceRecognition: true,
         // Private metadata consumed/removed by withLocalSpeechRecognition;
         // it is NOT forwarded to Android's RecognizerIntent extras.
@@ -351,19 +357,71 @@ export function VoiceProtectionLifecycle() {
           safemelinkGeneration: recognitionOwnerRef.current + ':' + recognitionGeneration,
         } as unknown as ExpoSpeechRecognitionOptions['androidIntentOptions'],
       });
-      // One bounded check after resuming. Some engines silently stop after start.
-      if (closeRecheck !== null && current()) {
+      // One timer per generation. Native state is local; healthy checks never read the network.
+      let unknown = 0;
+      const eligible = () => current() && shouldListenRef.current && recognitionStartedRef.current &&
+        !sosRequestedForSessionRef.current && !sosSuspendedRef.current &&
+        !VoiceProtectionRuntime.isSOSSuspended(targetUserId) &&
+        !VoiceProtectionRuntime.getScheduledSOS(targetUserId) &&
+        !VoiceProtectionRuntime.isMicrophoneReservedForLab?.();
+      const monitor = (delay: number) => {
+        if (!eligible()) return;
+        if (healthCheck.current) clearTimeout(healthCheck.current);
         healthCheck.current = setTimeout(async () => {
+          if (!eligible()) return;
           healthCheck.current = null;
-          if (!current() || !recognitionConfirmedRef.current || sosRequestedForSessionRef.current) return;
-          const state = await withSafetyTimeout(ExpoSpeechRecognitionModule.getStateAsync(), 'voice_state', 2000).catch(() => null);
-          if (!current() || !recognitionConfirmedRef.current || sosRequestedForSessionRef.current ||
-              state !== 'inactive' || VoiceProtectionRuntime.getScheduledSOS(targetUserId)) return;
+          if (!recognitionConfirmedRef.current) return monitor(2000);
+          if (!VoiceProtectionService.isRunning()) return reportMissingService(targetUserId);
+          const state = await withSafetyTimeout(
+            Promise.resolve().then(() => ExpoSpeechRecognitionModule.getStateAsync()), 'voice_state', 2000,
+          ).catch(() => null);
+          if (!eligible() || !recognitionConfirmedRef.current) return;
+          if (!VoiceProtectionService.isRunning()) return reportMissingService(targetUserId);
+          const pulse = audioPulse.current;
+          const now = Date.now();
+          // RMS callbacks are optional. Only infer a gap after observing a regular stream.
+          const gap = pulse.count >= 3 && now - pulse.last >= 45000;
+          const progress = speechProgress.current;
+          const unanswered = progress.unanswered;
+          // Wait for late partial/final/nomatch callbacks. Never interrupt a new utterance.
+          const stalled = progress.started === null && unanswered.length === 3 &&
+            now - unanswered[0] <= 75000 && now - unanswered[2] >= 8000 &&
+            pulse.count >= 3 && now >= pulse.last && now - pulse.last <= 12000;
+          if (state === 'recognizing' && !gap && !stalled) {
+            if (now - recognitionStartedAtRef.current >= 120000 && pulse.count >= 3 &&
+                now >= pulse.last && now - pulse.last <= 12000) consecutiveFailuresRef.current = 0;
+            unknown = 0;
+            return monitor(15000);
+          }
+          if (state !== 'inactive' && !gap && !stalled && ++unknown < 2) return monitor(2500);
+          console.warn('[VoiceProtection] native_health', {
+            category: state === 'inactive' ? 'inactive' : gap ? 'pulse_gap' : stalled ? 'no_decoder_response' : 'unconfirmed',
+          });
           stopRecognition();
+          if (++consecutiveFailuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
+            await disableProtection(targetUserId, 'circuit_breaker');
+            return;
+          }
           VoiceProtectionRuntime.setRecognitionState(targetUserId, 'retrying');
-          await startSession(targetUserId, true);
-        }, 4000);
-      }
+          const restartGeneration = recognitionGenerationRef.current;
+          const retryDelay = consecutiveFailuresRef.current === 1 ? 250 :
+            MIN_RESTART_DELAY_MS * 2 ** (consecutiveFailuresRef.current - 1);
+          restartTimerRef.current = setTimeout(() => {
+            restartTimerRef.current = null;
+            if (recognitionGenerationRef.current !== restartGeneration ||
+                activeUserIdRef.current !== targetUserId || !shouldListenRef.current ||
+                VoiceProtectionRuntime.isRecognitionStopped(targetUserId) ||
+                VoiceProtectionRuntime.isSOSSuspended(targetUserId) ||
+                VoiceProtectionRuntime.getScheduledSOS(targetUserId)) return;
+            if (!VoiceProtectionService.isRunning()) return reportMissingService(targetUserId);
+            void startSession(targetUserId, true).catch(() => {
+              if (activeUserIdRef.current === targetUserId && shouldListenRef.current &&
+                  recognitionGenerationRef.current === restartGeneration + 1) reportMissingService(targetUserId);
+            });
+          }, retryDelay);
+        }, delay);
+      };
+      monitor(closeRecheck !== null ? 4000 : 15000);
     } catch {
       recognitionStartedRef.current = false;
       console.warn('[VoiceProtection] avvio ascolto protetto fallito', {
@@ -434,8 +492,38 @@ export function VoiceProtectionLifecycle() {
     }
   });
 
+  useSpeechRecognitionEvent('speechstart', (event) => {
+    if (!isCurrentNativeEvent(event, 'speechstart') || !recognitionConfirmedRef.current ||
+        !shouldListenRef.current || !recognitionStartedRef.current) return;
+    speechProgress.current.started = Date.now();
+  });
+
+  useSpeechRecognitionEvent('speechend', (event) => {
+    if (!isCurrentNativeEvent(event, 'speechend') || !recognitionConfirmedRef.current ||
+        !shouldListenRef.current || !recognitionStartedRef.current) return;
+    const progress = speechProgress.current;
+    const started = progress.started;
+    progress.started = null;
+    const now = Date.now();
+    if (started === null || now - started < 250 || now - started > 30000) return;
+    const recent = progress.unanswered.filter(t => now >= t && now - t <= 45000);
+    if (!recent.length || now - recent[recent.length - 1] >= 1000) recent.push(now);
+    progress.unanswered = recent.slice(-3);
+  });
+
+  useSpeechRecognitionEvent('volumechange', (event) => {
+    if (!isCurrentNativeEvent(event, 'volumechange') || !recognitionConfirmedRef.current ||
+        !shouldListenRef.current || !recognitionStartedRef.current) return;
+    // Never store volume or audio. A silent sample is still a valid callback.
+    const now = Date.now();
+    const pulse = audioPulse.current;
+    pulse.count = now >= pulse.last && now - pulse.last <= 12000 ? Math.min(3, pulse.count + 1) : 1;
+    pulse.last = now;
+  });
+
   useSpeechRecognitionEvent('nomatch', (event) => {
     if (!isCurrentNativeEvent(event, 'nomatch')) return;
+    speechProgress.current = { started: null, unanswered: [] };
     // Segmented recognition can finish an utterance without a result while
     // keeping the session open. Do not confirm across that boundary.
     partialMatchAt.current = null;
@@ -451,6 +539,10 @@ export function VoiceProtectionLifecycle() {
       return;
     }
 
+    if (event.results.some(item => item.transcript?.trim())) {
+      speechProgress.current = { started: null, unanswered: [] };
+    }
+    audioPulse.current.last = Date.now();
     const expected = passphraseRef.current;
     const containsPhrase = (transcript: string) => Boolean(expected &&
       ` ${normalizePassphrase(transcript)} `.includes(` ${expected} `));
