@@ -1,22 +1,55 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, AppState, Share, Pressable, StyleSheet, Text, View } from 'react-native';
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
 const labels = {
   idle:'Pronta per la prova', starting:'Verifico il microfono…', running:'Microfono attivo · prova locale',
   confirming:'Verifica della frase in corso…', unconfirmed:'Frase incompleta. iOS non ha confermato il risultato in tempo.',
-  match:'Frase riconosciuta · prova conclusa', stopped:'Prova fermata', expired:'Tempo terminato senza riconoscimento',
+  match:'Frase riconosciuta · microfono spento', stopped:'Prova fermata', expired:'Tempo terminato senza riconoscimento',
   denied:'Verifica i permessi di microfono e riconoscimento vocale e riprova in primo piano.',
   unsupported:'Riconoscimento italiano locale non disponibile su questo iPhone.',
   lost:'Flusso audio interrotto', interrupted:'Prova interrotta da iOS o dal cambio di dispositivo audio.',
   audio:'Microfono non disponibile', speech:'Riconoscimento interrotto. Riprova in primo piano.',
 };
-type Sample = { state:keyof typeof labels; seconds:number; cycles:number; lastAudio:number; gapMs:number; backgroundHit:boolean; sawSpeech:boolean; backgroundAudio:boolean };
-type Lab = {begin:(phrase:string, minutes:number)=>Promise<Sample>; read:()=>Promise<Sample>; stop:()=>Promise<Sample>};
+type Sample = { probe?:string; probeMs?:number; batteryStart?:number; batteryEnd?:number; lowPower?:boolean; plugged?:boolean; inputKind?:string; outputKind?:string; state:keyof typeof labels; seconds:number; cycles:number; lastAudio:number; gapMs:number; backgroundHit:boolean; sawSpeech:boolean; backgroundAudio:boolean };
+type Lab = {begin:(phrase:string, minutes:number,filter:boolean)=>Promise<Sample>; read:()=>Promise<Sample>; stop:()=>Promise<Sample>};
 const getLab = () => requireOptionalNativeModule<Lab>('SMLVoiceLab');
-const ongoing = (s: Sample) => ['starting','running','confirming'].includes(s.state);
+export function probeText(s:Sample){
+  if(s.state!=='match')return '';
+  const ms=s.probeMs;
+  const time=typeof ms==='number' && Number.isFinite(ms) && ms>=0 ? ' ('+(ms/1000).toFixed(1)+' s)' : '';
+  switch(s.probe){
+    case 'waiting':return 'Timer di prova in corso. Attendi 10 secondi.';
+    case 'background':return 'Timer concluso in background'+time+'. Nessun invio.';
+    case 'foreground':return 'Timer concluso fuori dal background'+time+'. Ripeti lasciando lo schermo bloccato.';
+    case 'late':return 'Timer fuori tempo'+time+'. Ripeti la prova.';
+    case 'cancelled':return 'Timer interrotto manualmente.';
+    default:return 'Timer di prova non confermato.';
+  }
+}
+const ongoing = (s: Sample) => s.probe==='waiting' || ['starting','running','confirming'].includes(s.state);
 const clock = (s:number) => Math.floor(s/60)+' min '+s%60+' s';
-export function IOSVoiceLab({phrase,back}:{phrase:string;back:()=>void}) {
+function port(value?:string){
+  return value==='bluetooth'?'Bluetooth':value==='iphone'?'iPhone':value==='wired'?'Cavo':'Altro o sconosciuto';
+}
+function battery(s:Sample){
+  const a=s.batteryStart,b=s.batteryEnd;
+  if(a===undefined||b===undefined||a<0||b<0)return 'Dati batteria non disponibili';
+  return 'Batteria iPhone '+a+'% → '+b+'%'+(s.plugged?' · ricarica rilevata':'')+
+    (s.lowPower?' · risparmio energetico':'')+'. Variazione complessiva del telefono.';
+}
+// An explicit allowlist keeps words, account, audio and device names out of reports.
+export function voiceReport(s:Sample,filter:boolean){
+  return ['SafeMeLink R18 · prova senza SOS',labels[s.state]??'Esito sconosciuto',
+    'Durata '+clock(s.seconds)+' · rinnovi '+s.cycles,
+    'Ultimo audio a '+clock(s.lastAudio)+' · pausa massima '+s.gapMs+' ms',
+    'Parole '+(s.sawSpeech?'sì':'non confermate')+' · audio in background '+(s.backgroundAudio?'sì':'non confermato'),
+    'Conferma in background '+(s.backgroundHit?'sì':'no'),
+    'Ingresso '+port(s.inputKind)+' · uscita '+port(s.outputKind)+' · filtro '+(filter?'sì':'no'),
+    probeText(s),battery(s)].filter(Boolean).join('\n');
+}
+export function IOSVoiceLab({phrase,back,filter=false}:{phrase:string;filter?:boolean;back:()=>void}) {
+  const [details,setDetails]=useState(false);
   const [minutes,setMinutes]=useState(2);
   const [sample,setSample]=useState<Sample|null>(null);
   const [error,setError]=useState('');
@@ -89,7 +122,7 @@ export function IOSVoiceLab({phrase,back}:{phrase:string;back:()=>void}) {
         if(!activeAgain){setError('Riapri la schermata per avviare la prova.');return;}
       }
       if(!permission.granted||AppState.currentState!=='active'){setError(labels.denied);return;}
-      const value=await lab.begin(phrase,minutes);
+      const value=await lab.begin(phrase,minutes,filter);
       if(id!==generation.current)return;
       trial.current=ongoing(value);
       setSample(value);
@@ -100,11 +133,22 @@ export function IOSVoiceLab({phrase,back}:{phrase:string;back:()=>void}) {
     <Pressable key={label} accessibilityRole="button" onPress={action} style={[s.button,selected&&s.highlight]}><Text style={s.text}>{label}</Text></Pressable>;
   return <View style={s.box}>
     <Text style={s.title}>Prova a schermo bloccato</Text>
-    <Text style={s.warn}>Nessun SOS. Nessun contatto verrà avvisato.</Text>
-    <Text style={s.text}>Avvia la prova e attendi “Microfono attivo”. Blocca l’iPhone, pronuncia solo la frase e riapri qui per leggere il risultato. L’ascolto termina al riconoscimento, alla scadenza o in caso di interruzione.</Text>
+    <Text style={s.warn}>Nessun SOS. Nessun contatto verrà avvisato. Filtro musica {filter?"attivo":"disattivato"}.</Text>
+    <Text style={s.text}>Avvia la prova e attendi “Microfono attivo”. Blocca l’iPhone, pronuncia solo la frase e lascia lo schermo bloccato per altri 15 secondi. Poi riapri qui. Il timer simula solo l’attesa, senza invii. L’ascolto termina al riconoscimento, alla scadenza o in caso di interruzione.</Text>
     <Text accessibilityLiveRegion="polite" style={s.title}>{busy?'Preparazione…':sample?labels[sample.state]:labels.idle}</Text>
     {!!error&&<Text style={s.warn}>{error}</Text>}
-    {sample&&<Text style={s.text}>Durata {clock(sample.seconds)} · Rinnovi {sample.cycles}{'\n'}Ultimo audio a {clock(sample.lastAudio)} · Intervallo massimo tra campioni {sample.gapMs} ms
+    {sample && <Text style={s.title}>{sample.state==='match'
+      ? sample.backgroundHit?'Riconosciuta in background':'Riconosciuta fuori dal background'
+      : active ? sample.sawSpeech?'Ho sentito parole. Attendo la frase esatta.':'Pronuncia la parola scelta e fai una pausa.'
+      :'Nessuna conferma della frase'}</Text>}
+    {sample?.state==='match' && <Text style={s.warn}>{probeText(sample)}</Text>}
+    {sample && !active && !busy && <>
+      <Text style={s.text}>{battery(sample)}</Text>
+      {button('Condividi esito senza parola né audio',()=>void Share.share({message:voiceReport(sample,filter)}).catch(()=>Alert.alert('Condivisione non disponibile')))}
+    </>}
+    {sample && details && <Text style={s.text}>Ingresso {port(sample.inputKind)} · uscita {port(sample.outputKind)}</Text>}
+    {sample && button(details?'Nascondi dettagli':'Dettagli tecnici',()=>setDetails(!details))}
+    {sample&&details&&<Text style={s.text}>Durata {clock(sample.seconds)} · Rinnovi {sample.cycles}{'\n'}Ultimo audio a {clock(sample.lastAudio)} · Intervallo massimo tra campioni {sample.gapMs} ms
       {'\n'}Parole rilevate · {sample.sawSpeech?'sì':'non confermate'}
       {'\n'}Campioni osservati in background · {sample.backgroundAudio?'sì':'non confermati'}
       {sample.state==='match'?(sample.backgroundHit?'\nConferma in background':'\nConferma fuori dal background'):''}</Text>}

@@ -16,6 +16,9 @@ export type SafetyExpirationPhase = 'waiting' | 'confirming' | 'executing' | 're
 export type SafetyExpirationSchedule = {
   nativeDeadlineGeneration?: string;
   operationId?: string;
+  // Never reuse the Android retry key for an iOS voice attempt.
+  iosVoiceId?: string;
+  iosVoiceMissed?: boolean;
   confirmationNotificationScheduled?: boolean;
   confirmationExpiresAt: string;
   expiresAt: string;

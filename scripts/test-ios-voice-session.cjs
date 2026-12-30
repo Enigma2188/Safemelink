@@ -13,7 +13,7 @@ assert.equal(patchIOS(patched),patched);
 assert.match(patched,/!options.requiresOnDeviceRecognition \|\| recognizer.supportsOnDeviceRecognition else/);
 assert.throws(()=>patchIOS('unknown'));
 const phrase = 'stella polare';
-assert.equal(api.validPhrase('aiuto'),false);
+assert.equal(api.validPhrase('aiuto'),true);
 assert.equal(api.validPhrase(phrase),true);
 let available = true, count = 0, starts = 0, granted = true, status;
 const handlers = new Map();

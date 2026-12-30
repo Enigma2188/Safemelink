@@ -450,6 +450,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      sml_r21_control: {
+        Args: {p_action:string;p_ticket?:string;p_mode?:string;p_minutes?:number;p_interval?:number;p_total?:number;p_session?:string;p_generation?:number};
+        Returns: Json;
+      };
       start_my_safety_watchdog_v2: {
         Args: { p_request_id: string; p_mode: 'CHECKPOINT' | 'HOME_RETURN'; p_duration_minutes: number; p_repeat_interval_minutes: number; p_repeat_total?: number };
         Returns: Json;

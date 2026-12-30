@@ -60,7 +60,31 @@ const getCurrentPositionWithTimeout = async (
   }
 };
 
+// Only populated by an explicit iOS voice countdown. Never persisted.
+type VoiceFix = { owner: string; ticket: string; started: number; fix?: SOSLocation };
+let pendingVoiceFix: VoiceFix | undefined;
 export const LocationService = {
+  clearVoiceFix(ticket: string) {
+    if (pendingVoiceFix?.ticket === ticket) pendingVoiceFix = undefined;
+  },
+  async prepareVoiceFix(owner: string, ticket: string) {
+    if (!owner || !ticket) return;
+    const pending: VoiceFix = { owner, ticket, started: Date.now() };
+    pendingVoiceFix = pending;
+    setTimeout(() => { if (pendingVoiceFix === pending) pendingVoiceFix = undefined; }, 25000);
+    try {
+      if ((await Location.getForegroundPermissionsAsync()).status !== 'granted' ||
+          !(await Location.hasServicesEnabledAsync()) || pendingVoiceFix !== pending) return;
+      const pos = await getCurrentPositionWithTimeout(8500, Location.Accuracy.High);
+      const { latitude, longitude, accuracy } = pos.coords;
+      if (pendingVoiceFix !== pending || !Number.isFinite(pos.timestamp) ||
+          pos.timestamp < pending.started || pos.timestamp > Date.now() ||
+          !Number.isFinite(latitude) || Math.abs(latitude) > 90 ||
+          !Number.isFinite(longitude) || Math.abs(longitude) > 180 ||
+          accuracy === null || !Number.isFinite(accuracy) || accuracy < 0 || accuracy > 100) return;
+      pending.fix = { latitude, longitude, accuracy, observedAt: new Date(pos.timestamp).toISOString(), source:'recent' };
+    } catch { /* The SOS path can still acquire a position or send without it. */ }
+  },
   async getCurrentLocation(options?: {
     timeoutMs?: number;
     accuracy?: 'balanced' | 'high';
@@ -78,8 +102,16 @@ export const LocationService = {
         throw new LocationUnavailableError();
       }
 
+      const pending = pendingVoiceFix;
+      const voice = pending && pending.owner === options?.allowRecentNetworkLocationForUserId &&
+        Date.now() >= pending.started && Date.now() - pending.started <= 25000 && options.allowLastKnownLocation;
+      if (voice && pending) {
+        pendingVoiceFix = undefined;
+        const age = Date.now() - Date.parse(pending.fix?.observedAt ?? '');
+        if (pending.fix && age >= 0 && age <= 15000) return pending.fix;
+      }
       const position = await getCurrentPositionWithTimeout(
-        options?.timeoutMs ?? CURRENT_LOCATION_TIMEOUT_MS,
+        voice ? 2500 : options?.timeoutMs ?? CURRENT_LOCATION_TIMEOUT_MS,
         options?.accuracy === 'balanced'
           ? Location.Accuracy.Balanced
           : Location.Accuracy.High,

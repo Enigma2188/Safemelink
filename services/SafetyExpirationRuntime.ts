@@ -1,3 +1,5 @@
+import { supabaseConfig } from '@/backend/config';
+import { uuid } from 'expo-modules-core';
 import { SOSService } from '@/services/SOSService';
 import { Platform } from 'react-native';
 import { SafeMeLinkSafety } from '@/modules/safemelink-safety';
@@ -8,6 +10,16 @@ import { CheckpointStorage } from '@/storage/CheckpointStorage';
 import { GoHomeStorage } from '@/storage/GoHomeStorage';
 import { SafetyExpirationStorage, type SafetyExpirationKind, type SafetyExpirationSchedule } from '@/storage/SafetyExpirationStorage';
 
+export const isIOSVoice = (s: SafetyExpirationSchedule) =>
+  Platform.OS === 'ios' && s.kind === 'manual_sos' && s.sessionId.startsWith('ios-voice/');
+
+// The original deadline survives expedite(), which overwrites expiresAt.
+// A stale locked-screen request must not unexpectedly fire on a later launch.
+export function staleIOSVoice(schedule:SafetyExpirationSchedule, now:number) {
+  if(Platform.OS!=='ios'||schedule.kind!=='manual_sos'||!schedule.sessionId.startsWith('ios-voice/'))return false;
+  const due=Date.parse(schedule.sessionId.slice('ios-voice/'.length));
+  return !Number.isFinite(due)||now-due>15000||due-now>12000;
+}
 const MAX_BACKGROUND_WAIT_MS = 24 * 60 * 60 * 1_000;
 let operationQueue: Promise<void> = Promise.resolve();
 const revisions = new Map<string, number>();
@@ -68,8 +80,18 @@ const executeSOS = async (userId: string, schedule: SafetyExpirationSchedule) =>
       allowRemoteDelivery: true,
       allowRecentNetworkLocation: true,
       allowInteractiveFallback: false,
-      ...(schedule.operationId ? { escalationOperationId: schedule.operationId } : {}),
+      ...(isIOSVoice(schedule)
+        ? (schedule.iosVoiceId ? { escalationOperationId: schedule.iosVoiceId } : {})
+        : schedule.operationId ? { escalationOperationId: schedule.operationId } : {}),
     });
+    if (isIOSVoice(schedule) && (!result.pushResult?.sosCreated || !result.pushResult.sosId ||
+        (schedule.iosVoiceId && result.pushResult.sosId !== schedule.iosVoiceId) ||
+        result.localPersistenceFailed)) {
+      if (result.pushResult?.sosCreated && result.pushResult.sosId && !schedule.iosVoiceId) {
+        schedule = { ...schedule, iosVoiceId: result.pushResult.sosId };
+      }
+      throw new Error('Esito SOS vocale da verificare.');
+    }
     // Persist completion before cleanup. The SOS operation journal already contains
     // the result: a crash on either side of this write reuses the SAME operation.
     await save(userId, { ...schedule, phase: 'completed' });
@@ -83,7 +105,7 @@ const executeSOS = async (userId: string, schedule: SafetyExpirationSchedule) =>
     trace('SOS_EXECUTION_COMPLETED', schedule);
   } catch (error: unknown) {
     reportSafetyError('sos_execution');
-    const failed = { ...schedule, phase: (schedule.operationId ? 'recoverable' : 'failed') as 'recoverable' | 'failed' };
+    const failed = { ...schedule, phase: (!isIOSVoice(schedule) && schedule.operationId ? 'recoverable' : 'failed') as 'recoverable' | 'failed' };
     await save(userId, failed).catch(() => reportSafetyError('failure_persistence'));
     notifyPhase(userId, failed);
     void SafetyNotifications.show(schedule.sessionId, schedule.kind, true);
@@ -168,10 +190,11 @@ export const SafetyExpirationRuntime = {
       return true;
     });
   },
-  expedite(userId: string) {
+  expedite(userId: string, expectedSession?: string) {
     return enqueue(async () => {
       const schedule = await read(userId);
       if (!schedule || schedule.kind !== 'manual_sos' || schedule.phase !== 'waiting') return;
+      if (expectedSession && schedule.sessionId !== expectedSession) return;
       const deadline = new Date().toISOString();
       await save(userId, { ...schedule, expiresAt: deadline, confirmationExpiresAt: deadline });
       VoiceProtectionRuntime.wakeBackgroundTask();
@@ -185,14 +208,14 @@ export const SafetyExpirationRuntime = {
       return true;
     });
   },
-  processDue(userId: string): Promise<{ schedule: SafetyExpirationSchedule | null; waitMs: number }> {
+  processDue(userId: string, expectedSession?: string): Promise<{ schedule: SafetyExpirationSchedule | null; waitMs: number }> {
     const expectedRevision = revision(userId);
     return enqueue(async () => {
       try {
         trace('PROCESS_DUE_STARTED');
         if (cancelled.has(userId) && !executing.has(userId)) return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
         let schedule = await read(userId);
-        if (!schedule) return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
+        if (!schedule || (expectedSession && schedule.sessionId !== expectedSession)) return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
         if (schedule.phase === 'completed') {
           await clearSourceSession(userId, schedule.kind);
           if (schedule.nativeDeadlineGeneration) SafeMeLinkSafety?.finishDeadlines(userId, schedule.sessionId, schedule.nativeDeadlineGeneration);
@@ -200,7 +223,14 @@ export const SafetyExpirationRuntime = {
           notifyPhase(userId, null);
           return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
         }
-        if (schedule.operationId && (schedule.phase === 'executing' || schedule.phase === 'recoverable') && !executing.has(userId)) {
+        if (isIOSVoice(schedule) && !executing.has(userId) &&
+            ['executing', 'recoverable', 'confirming'].includes(schedule.phase)) {
+          // A stopped process may already have sent the request. Never replay it.
+          schedule = { ...schedule, phase: 'failed' };
+          await save(userId, schedule);
+          void SafetyNotifications.show(schedule.sessionId, schedule.kind, true);
+        }
+        if (!isIOSVoice(schedule) && schedule.operationId && (schedule.phase === 'executing' || schedule.phase === 'recoverable') && !executing.has(userId)) {
           schedule = { ...schedule, phase: 'confirming' };
         }
         if (schedule.phase === 'failed' || schedule.phase === 'executing') {
@@ -218,6 +248,13 @@ export const SafetyExpirationRuntime = {
         }
         if (revision(userId) !== expectedRevision || cancelled.has(userId)) {
           return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
+        }
+        if(schedule.phase==='waiting' && staleIOSVoice(schedule,Date.now())){
+          const failed={...schedule,iosVoiceMissed:true,phase:'failed' as const};
+          await save(userId,failed);
+          notifyPhase(userId,failed);
+          void SafetyNotifications.show(schedule.sessionId,schedule.kind,true);
+          return {schedule:null,waitMs:MAX_BACKGROUND_WAIT_MS};
         }
         const expiresAt = Date.parse(schedule.expiresAt);
         const confirmationExpiresAt = Date.parse(schedule.confirmationExpiresAt);
@@ -252,7 +289,13 @@ export const SafetyExpirationRuntime = {
             return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
           }
         }
-        const claim = { ...schedule, phase: 'executing' as const };
+        // Only the verified Development backend supports this experimental path.
+        const useVoiceId = isIOSVoice(schedule) && process.env.EXPO_PUBLIC_IOS_VOICE_OPERATION !== '0' &&
+          supabaseConfig.url.replace(/\/$/, '') === 'https://lwkxufnbjrpsehdkfmgy.supabase.co';
+        const claim = { ...schedule, phase: 'executing' as const,
+          ...(useVoiceId
+            ? { iosVoiceId: uuid.v4() } : {}),
+        };
         trace('SOS_EXECUTION_CLAIM_STARTED', claim);
         try {
           await save(userId, claim);
@@ -268,6 +311,13 @@ export const SafetyExpirationRuntime = {
           await clear(userId);
           notifyPhase(userId, null);
           return { schedule: null, waitMs: MAX_BACKGROUND_WAIT_MS };
+        }
+        if(schedule.phase==='waiting' && staleIOSVoice(schedule,Date.now())){
+          const failed={...schedule,iosVoiceMissed:true,phase:'failed' as const};
+          await save(userId,failed);
+          notifyPhase(userId,failed);
+          void SafetyNotifications.show(schedule.sessionId,schedule.kind,true);
+          return {schedule:null,waitMs:MAX_BACKGROUND_WAIT_MS};
         }
         executing.add(userId);
         trace('SOS_EXECUTION_CLAIMED', claim);

@@ -13,6 +13,15 @@ export function iosPushStatus(owner:string) {
   return registration?.owner===owner?registration.state:'non verificata in questa sessione';
 }
 
+let retryIOS:{owner:string;run:()=>Promise<void>}|undefined;
+export async function retryIOSPush(owner:string) {
+  const request=retryIOS;
+  if(!owner || Platform.OS!=='ios' || AppState.currentState!=='active' || request?.owner!==owner)
+    return 'Apri l’app con una connessione attiva e riprova.';
+  await request.run();
+  return retryIOS===request ? iosPushStatus(owner) : 'Sessione cambiata. Ripeti il controllo.';
+}
+
 const MAX_AUTOMATIC_RETRY_ATTEMPTS = 5;
 
 export function PushTokenRegistrar() {
@@ -67,7 +76,7 @@ export function PushTokenRegistrar() {
       }, delayMs);
     };
 
-    const registerDevice = async (reason: 'login' | 'foreground' | 'token_changed' | 'retry') => {
+    const registerDevice = async (reason: 'login' | 'foreground' | 'token_changed' | 'retry' | 'manual') => {
       if (!isCurrent) return;
       if (Platform.OS === 'ios' && registering) {
         if (reason === 'token_changed') refreshPending = true;
@@ -175,11 +184,13 @@ export function PushTokenRegistrar() {
       void registerDevice('token_changed');
     });
 
+    const manual={owner:userId,run:()=>registerDevice('manual')};
+    if(Platform.OS==='ios')retryIOS=manual;
     void registerDevice('login');
 
     return () => {
       isCurrent = false;
-      if(registration?.owner===userId)registration=undefined;
+      if(retryIOS===manual){retryIOS=undefined;registration=undefined;}
       clearRetry();
       appStateSubscription.remove();
       pushTokenSubscription.remove();

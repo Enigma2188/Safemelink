@@ -8,8 +8,8 @@ export const normalize = (s: string) => s.normalize('NFC').toLowerCase()
   .replace(/[\s.,!?;:…’'«»“”"–—-]+/gu, ' ').trim();
 export const validPhrase = (s: string) => {
   const words = normalize(s).split(' ');
-  return s.length <= 54 && /^[a-zàèéìòù ]+$/iu.test(s) && words.length >= 2 && words.length <= 5 &&
-    words.every(w => w.length >= 2) && normalize(s).length >= 8;
+  return s.length <= 54 && /^[a-zàèéìòù ]+$/iu.test(s) && words.length >= 1 && words.length <= 5 &&
+    words.every(w => w.length >= 2) && normalize(s).length >= 2;
 };
 
 function failure(code?: string) {

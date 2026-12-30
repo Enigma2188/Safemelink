@@ -27,7 +27,7 @@ const sections: readonly GuideSection[] = [
     icon: 'people-circle-outline',
     purpose: 'Renderti disponibile a ricevere richieste SOS realmente vicine.',
     activation: 'Aderisci dalla Home o dalla schermata Rete SafeMeLink e concedi i permessi richiesti.',
-    after: Platform.OS==='ios'?'La disponibilità si aggiorna con app aperta. Puoi provare il GPS in background per un’ora dalla Home. Non disturbare sospende la ricezione dai vicini e ferma la prova. Un SOS in uscita può raggiungere persone vicine.':'Per usare la rete devi attivarla. Quando è attiva, puoi ricevere SOS dagli utenti vicini e, se sei tu ad avere bisogno di aiuto, il tuo SOS può raggiungere la rete SafeMeLink nella tua zona.',
+    after: Platform.OS==='ios'?'La disponibilità si aggiorna con app aperta. Puoi provare il GPS in background per 30, 60 o 120 minuti dalla Home. Non disturbare sospende la ricezione dai vicini e ferma la prova. Un SOS in uscita può raggiungere persone vicine.':'Per usare la rete devi attivarla. Quando è attiva, puoi ricevere SOS dagli utenti vicini e, se sei tu ad avere bisogno di aiuto, il tuo SOS può raggiungere la rete SafeMeLink nella tua zona.',
     data: 'Posizione usata per stabilire la vicinanza agli SOS, con controlli di consenso e durata.',
   },
   {
@@ -51,7 +51,7 @@ const sections: readonly GuideSection[] = [
     icon: 'checkmark-circle-outline',
     purpose: 'Programmare una verifica di sicurezza dopo un intervallo scelto.',
     activation: 'Scegli la durata e avvia il Checkpoint dalla Home.',
-    after: Platform.OS==='ios'?'Puoi programmare un secondo avviso dopo 2 minuti. Apri la notifica per confermare oppure aggiungi tempo dalla Home. Senza risposta non parte alcun SOS.':'Alla scadenza compare “Stai bene?”. Hai 30 secondi per confermare. Se non rispondi, SafeMeLink tenta di avviare l’SOS. Puoi annullare prima della scadenza.',
+    after: Platform.OS==='ios'?'Puoi programmare fino a 10 controlli. Ogni conferma programma il successivo. Scegli un secondo avviso dopo 2 minuti oppure la simulazione di 30 secondi. Apri la notifica per confermare oppure aggiungi tempo dalla Home. Senza risposta non parte alcun SOS.':'Alla scadenza compare “Stai bene?”. Hai 30 secondi per confermare. Se non rispondi, SafeMeLink tenta di avviare l’SOS. Puoi annullare prima della scadenza.',
     data: 'Durata e scadenza salvate sul dispositivo. Il suono dipende anche dalle impostazioni notifiche del telefono.',
   },
   {
@@ -66,10 +66,10 @@ const sections: readonly GuideSection[] = [
     title: 'Protezione vocale',
     icon: 'mic-outline',
     ...(Platform.OS==='ios'?{
-      purpose:'Avvia il conto alla rovescia con una frase di 2–5 parole.',
-      activation:'Apri Protezione vocale dalla Home e prova senza invio. Per avvisare i destinatari scegli Attiva SOS vocale e attendi IN ASCOLTO.',
-      after:'Resta sulla schermata aperta e prova il filtro se ascolti musica. La prova a schermo bloccato non invia SOS. Durante i rinnovi ci sono brevi pause. Blocco schermo, chiamate e rumore possono interrompere il riconoscimento. Anche un’altra voce può attivarlo.',
-      data:'Riconoscimento in italiano sul dispositivo. Nessun file audio salvato. La frase resta nella memoria della Home fino al cambio account o alla chiusura.',
+      purpose:'Scegli una parola o una frase fino a 5 parole per avviare il conto alla rovescia.',
+      activation:'Apri Protezione vocale dalla Home e prova senza invio. Per avvisare i destinatari scegli Attiva SOS vocale e attendi “Microfono in ascolto”.',
+      after:'L’ascolto a schermo bloccato è sperimentale. Riapri entro 10 secondi per annullare. Se il tentativo parte oltre 15 secondi dopo la scadenza viene bloccato. La prova a schermo bloccato non invia SOS. Durante i rinnovi ci sono brevi pause. Blocco schermo, chiamate e rumore possono interrompere il riconoscimento. Anche un’altra voce può attivarlo.',
+      data:'Riconoscimento in italiano sul dispositivo. Nessun file audio salvato. Se scegli Salva su iPhone, la frase rimane nel portachiavi locale. Svuota il campo e scegli Elimina per rimuoverla.',
     }:{
     purpose: 'Su Android, avviare il countdown SOS pronunciando la parola configurata.',
     activation: 'Salva una parola, attiva la protezione e attendi “IN ASCOLTO”. Se leggi “ASCOLTO IN RIPRISTINO”, il microfono non è ancora confermato pronto.',

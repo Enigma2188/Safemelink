@@ -12,7 +12,7 @@ export const IOSWatchdogNotifications = {
     if (!await SafetyNotificationPreferenceStorage.get(userId)) throw new Error('Attiva gli avvisi di sicurezza prima di avviare la sessione.');
     let permission = await Notifications.getPermissionsAsync();
     if (!permission.granted && permission.canAskAgain) permission = await Notifications.requestPermissionsAsync();
-    if (!permission.granted || permission.ios?.allowsAlert === false) throw new Error('Abilita le notifiche nelle impostazioni iOS prima di avviare la sessione.');
+    if (!permission.granted || permission.ios?.allowsAlert === false || permission.ios?.allowsDisplayOnLockScreen === false || (permission.ios && permission.ios.status === Notifications.IosAuthorizationStatus.PROVISIONAL)) throw new Error('Abilita le notifiche nelle impostazioni iOS prima di avviare la sessione.');
   },
   async cancel(s: IOSWatchdogSession) {
     if (Platform.OS !== 'ios' || !isIOSWatchdogEnabled()) return;
@@ -25,7 +25,7 @@ export const IOSWatchdogNotifications = {
     }
     if (!isWatchdogActive(current) || Date.parse(current.next_check_at) <= Date.now()) return;
     const permission = await Notifications.getPermissionsAsync();
-    if (!await SafetyNotificationPreferenceStorage.get(current.user_id) || !permission.granted || permission.ios?.allowsAlert === false) {
+    if (!await SafetyNotificationPreferenceStorage.get(current.user_id) || !permission.granted || permission.ios?.allowsAlert === false || permission.ios?.allowsDisplayOnLockScreen === false || (permission.ios && permission.ios.status === Notifications.IosAuthorizationStatus.PROVISIONAL)) {
       throw new Error('Avviso locale non autorizzato; stato server da verificare.');
     }
     // Stable identifier replaces a pending prompt; local delivery is only UX.

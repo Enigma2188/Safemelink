@@ -31,7 +31,9 @@ export async function inspectIOS(owner:string) {
     read(()=>Location.hasServicesEnabledAsync(),on=>on?'attiva':'disattivata'),
     read(()=>Location.getForegroundPermissionsAsync(),p=>p.granted?'consentita · verifica Posizione precisa in Impostazioni':permission(p)),
     read(()=>Location.getBackgroundPermissionsAsync(),p=>p.granted?'sempre':'non confermata'),
-    read(async()=>!!requireOptionalNativeModule('SMLVoiceLab'),present=>present?'presente · solo prova':'assente in questa build'),
+    read(async()=>requireOptionalNativeModule<{listen?:unknown;wakeCountdown?:unknown;trustedMessage?:unknown}>('SMLVoiceLab'),
+      api=>!api?'assente in questa build':typeof api.listen==='function'&&typeof api.wakeCountdown==='function'
+        ?'modulo presente · verifica ascolto con una prova. Messaggi '+(typeof api.trustedMessage==='function'?'presente':'da verificare'):'solo prova locale'),
   ]);
   const state=owner?nearbyState(owner):null;
   const nearby=nearbyStopUnconfirmed()?'arresto non confermato':

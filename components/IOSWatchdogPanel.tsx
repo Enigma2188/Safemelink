@@ -6,7 +6,7 @@ import { isWatchdogActive, watchdogPresentation, type IOSWatchdogMode } from '@/
 import type { GoHomeTransportMode } from '@/storage/GoHomeStorage';
 
 type Props = {
-  userId: string; mode: IOSWatchdogMode; blocked: boolean;
+  activeOnly?: boolean; userId: string; mode: IOSWatchdogMode; blocked: boolean;
   transport: GoHomeTransportMode; setTransport: (mode: GoHomeTransportMode) => void;
   configureHome: () => void; estimateHome: () => Promise<number>; openSettings: () => void;
   refreshSOS: () => void;
@@ -23,6 +23,7 @@ export function IOSWatchdogPanel(props: Props) {
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now());
   const current = useRef(false);
+  const request = useRef(0);
   const flight = useRef(false);
   const refresh = useRef(props.refreshSOS);
   refresh.current = props.refreshSOS;
@@ -33,9 +34,10 @@ export function IOSWatchdogPanel(props: Props) {
     if (value?.sosActive) refresh.current();
   }, []);
   const recover = useCallback(() => {
-    if (!isIOSWatchdogEnabled()) return;
-    void IOSWatchdogRuntime.recover(userId).then(apply).catch(() => {
-      if (current.current) setError('Stato server non confermato. Riconnettiti e premi Riprova.');
+    if (!isIOSWatchdogEnabled() || flight.current) return;
+    const token=++request.current;
+    void IOSWatchdogRuntime.recover(userId).then(value=>{if(token===request.current)apply(value);}).catch(() => {
+      if (current.current && token===request.current) setError('Stato server non confermato. Riconnettiti e premi Riprova.');
     });
   }, [userId, apply]);
   useEffect(() => {
@@ -59,6 +61,7 @@ export function IOSWatchdogPanel(props: Props) {
   },[snapshot,props.blocked,busy,error,recover,overdue]);
   const act = async (operation: () => Promise<IOSWatchdogSnapshot | null>) => {
     if (flight.current || !isIOSWatchdogEnabled()) return;
+    ++request.current;
     flight.current = true; setBusy(true);
     try { apply(await operation()); }
     catch { if (current.current) setError('Operazione non confermata. Verifica rete, avvisi di sicurezza e permesso notifiche nelle Impostazioni; poi premi Riprova.'); }
@@ -76,24 +79,27 @@ export function IOSWatchdogPanel(props: Props) {
   );
   if (!isIOSWatchdogEnabled()) return null;
   const active = snapshot && isWatchdogActive(snapshot.session);
+  if(props.activeOnly && !active && !error && !snapshot?.actionUnconfirmed && !snapshot?.sosActive)return null;
   const presentation = snapshot ? watchdogPresentation(snapshot.session, now) : null;
   const start = () => {
+    if(props.blocked||props.activeOnly||AppState.currentState!=='active')return;
     if (mode === 'CHECKPOINT') {
-      void act(() => IOSWatchdogRuntime.startCheckpoint(userId, initial, repeat ? total : 1, repeat ? interval : initial));
+      Alert.alert('Attivare Checkpoint?', 'Se non confermi entro 30 secondi dalla scadenza, il server può avviare un SOS anche con iPhone bloccato. Per annullare occorre una conferma del server.',[
+        {text:'Annulla',style:'cancel'},{text:'Avvia',onPress:()=>{if(current.current&&AppState.currentState==='active')void act(() => IOSWatchdogRuntime.startCheckpoint(userId, initial, repeat ? total : 1, repeat ? interval : initial));}}]);
     } else {
       void act(async () => {
         const minutes = await props.estimateHome();
         const accepted = await new Promise<boolean>((resolve) => Alert.alert('Torno a casa',
-          `Tempo indicativo: ${minutes} min. Stima lineare di sicurezza; non considera strade, traffico o deviazioni.`,
+          `Tempo indicativo: ${minutes} min. Stima lineare di sicurezza; non considera strade, traffico o deviazioni. Se non confermi entro 30 secondi dalla scadenza il server può avviare un SOS.`,
           [{ text: 'Annulla', style: 'cancel', onPress: () => resolve(false) }, { text: 'Avvia', onPress: () => resolve(true) }],
           { cancelable: true, onDismiss: () => resolve(false) }));
-        if (!accepted || !current.current) return snapshot;
+        if (!accepted || !current.current || AppState.currentState!=='active') return snapshot;
         return IOSWatchdogRuntime.startHomeReturn(userId, minutes);
       });
     }
   };
   return <View style={styles.panel}>
-    <Text style={styles.title}>{mode === 'CHECKPOINT' ? 'Checkpoint' : 'Torno a casa'}</Text>
+    <Text style={styles.title}>{props.activeOnly?'Controllo sul server':mode === 'CHECKPOINT' ? 'Checkpoint' : 'Torno a casa'}</Text>
     {error ? <Text accessibilityLiveRegion="polite" style={styles.warning}>{error}</Text> : null}
     {snapshot?.notificationUnavailable ? <Text style={styles.warning}>Avviso locale non disponibile. Non considerare completa la protezione; verifica le notifiche.</Text> : null}
     {snapshot?.actionUnconfirmed ? <Text style={styles.warning}>STOP/conferma non ancora confermato dal server. La sessione non risulta conclusa.</Text> : null}
@@ -110,7 +116,7 @@ export function IOSWatchdogPanel(props: Props) {
       {button('Annulla', () => void act(() => IOSWatchdogRuntime.cancel(userId, snapshot.session.id, snapshot.session.generation)))}
     </> : <>
       {snapshot ? <Text style={styles.text}>Stato server: {snapshot.session.state}. Nessun riarmo automatico.</Text> : null}
-      {mode === 'CHECKPOINT' ? <>
+      {!props.activeOnly&&<>{mode === 'CHECKPOINT' ? <>
         {step('CONTROLLAMI TRA (min)', initial, setInitial, 779)}
         <View style={styles.row}><Text style={[styles.text, styles.copy]}>RIPETI</Text><Switch accessibilityLabel="Ripeti checkpoint" value={repeat} onValueChange={setRepeat} disabled={busy} /></View>
         {repeat ? <>{step('OGNI (min)', interval, setRepeatInterval, 779)}{step('PER (volte)', total, setTotal, 10, 1)}</> : null}
@@ -119,7 +125,7 @@ export function IOSWatchdogPanel(props: Props) {
           {(['walking', 'cycling', 'driving'] as const).map((transport) => <Pressable key={transport} accessibilityRole="radio" accessibilityState={{ checked: props.transport === transport }} disabled={busy} onPress={() => props.setTransport(transport)} style={styles.button}><Text style={styles.text}>{transport === 'walking' ? 'A piedi' : transport === 'cycling' ? 'In bici' : 'In auto'}{props.transport === transport ? ' ✓' : ''}</Text></Pressable>)}
         </View>{button('Imposta / modifica casa', props.configureHome)}
       </>}
-      {button(mode === 'CHECKPOINT' ? 'Avvia Checkpoint' : 'Avvia Torno a casa', start, busy || props.blocked || Boolean(error))}
+      {button(mode === 'CHECKPOINT' ? 'Avvia Checkpoint' : 'Avvia Torno a casa', start, busy || props.blocked || Boolean(error))}</>}
     </>}
     {button('Riprova / aggiorna stato', recover)}
     {error || snapshot?.notificationUnavailable ? button('Apri impostazioni SafeMeLink', props.openSettings) : null}

@@ -5,6 +5,7 @@ import {nearbyMessage,nearbyState,nearbyStore,nearbyStopUnconfirmed,startNearby,
 export function IOSNearbyPanel({owner}:{owner:string}){
   useSyncExternalStore(nearbyStore.subscribe,nearbyStore.get);
   const state=nearbyState(owner);
+  const [minutes,setMinutes]=useState(60);
   const [message,notice]=useState('');
   const live=useRef(false);
   const action=useRef(0);
@@ -16,7 +17,7 @@ export function IOSNearbyPanel({owner}:{owner:string}){
     if(!live.current)return;
     const id=++action.current;
     notice('');
-    try{await (on?startNearby(owner):stopNearby());}
+    try{await (on?startNearby(owner,minutes):stopNearby());}
     catch{
       if(live.current && id===action.current)notice(on?'Avvio non confermato. Verifica Posizione → Sempre e riprova.':'Arresto GPS non confermato. Verifica i permessi di iPhone.');
     }
@@ -30,10 +31,15 @@ export function IOSNearbyPanel({owner}:{owner:string}){
     <Text style={{color:'#D2E7FF'}}>Puoi cambiare schermata. iOS può sospendere gli aggiornamenti. Fermare il GPS lascia attiva la rete.</Text>
     {state?.failed&&<Text style={{color:'#FFD09A'}}>Ultimo invio non confermato. Verifica connessione e posizione.</Text>}
     {!!problem&&<Text style={{color:'#FFD09A'}}>{problem}</Text>}
-    <Pressable accessibilityRole="button" style={{paddingVertical:12}} onPress={()=>stopping?void change(false):Alert.alert('Aggiornare la posizione per un’ora?',
+    {!stopping&&<View style={{flexDirection:'row',flexWrap:'wrap',gap:10}}>
+      {[30,60,120].map(n=><Pressable accessibilityRole="button" accessibilityState={{selected:n===minutes}} key={n}
+        onPress={()=>setMinutes(n)} style={{backgroundColor:n===minutes?'#107677':'#233B56',padding:12,borderRadius:12}}>
+        <Text style={{color:'white'}}>{n===minutes?'✓ ':''}{n} min</Text></Pressable>)}
+    </View>}
+    <Pressable accessibilityRole="button" style={{paddingVertical:12}} onPress={()=>stopping?void change(false):Alert.alert('Aggiornare la posizione per '+minutes+' minuti?',
       'Con il permesso Sempre, SafeMeLink può inviare la posizione al server per gli SOS dei vicini, anche cambiando schermata o bloccando l’iPhone. Può consumare batteria. Ferma la prova qui o attiva Non disturbare per i vicini.',
       [{text:'Annulla',style:'cancel'},{text:'Avvia prova',onPress:()=>void change(true)}])}>
-      <Text style={{color:'#82EEE0',fontWeight:'700'}}>{stopping?'Ferma GPS in background':'Prova GPS in background · 1 ora'}</Text>
+      <Text style={{color:'#82EEE0',fontWeight:'700'}}>{stopping?'Ferma GPS in background':'Avvia GPS in background · '+minutes+' min'}</Text>
     </Pressable>
   </View>;
 }

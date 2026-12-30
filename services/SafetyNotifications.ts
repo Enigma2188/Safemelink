@@ -91,7 +91,7 @@ export const SafetyNotifications = {
       await withSafetyTimeout(Notifications.scheduleNotificationAsync({
       identifier: `safety-${sessionId}-${failed ? 'failed' : 'confirm-now'}`,
       content: {
-        title: failed ? 'SOS automatico non completato' : kind === 'checkpoint' ? 'Checkpoint scaduto' : 'Torno a casa',
+        title: failed && sessionId.startsWith('ios-voice/') ? 'SOS vocale da verificare' : failed ? 'SOS automatico non completato' : kind === 'checkpoint' ? 'Checkpoint scaduto' : 'Torno a casa',
         body: failed ? 'Apri SafeMeLink e verifica lo stato dell’SOS.' : 'Stai bene? Apri SafeMeLink per confermare entro 30 secondi.',
         sound: 'default',
         data: { type: 'safety_check' },

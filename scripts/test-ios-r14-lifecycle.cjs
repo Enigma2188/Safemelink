@@ -10,7 +10,11 @@ async function responses(){
     identifier:current.id,content:{data:{localReminder:true,type:'safety_check'}},
   }}};
   const app={currentState:'background',addEventListener(_,f){change=f;return {remove(){change=null;}};}};
+  let routes=0;
   const mod=load('components/IOSReminderResponse.tsx',{
+    'expo-router':{useRouter:()=>({dismissTo:path=>{assert.equal(path,'/(tabs)');routes++;}})},
+    '@/services/IOSPilotControl':{pilotEnvironment:()=>true,IOSPilotControl:{pending:async id=>id==='a'?'active':null}},
+    '@/services/IOSWatchdogContract':{parseWatchdogNotification:d=>d.sessionId==='valid'},
     react:{useEffect:f=>{clean=f();},useRef:v=>({current:v})},
     'react-native':{AppState:app,Alert:{alert:(_,msg,actions)=>{++seen;alert=actions;}}},
     'expo-notifications':{useLastNotificationResponse:()=>response,DEFAULT_ACTION_IDENTIFIER:'default'},
@@ -34,6 +38,11 @@ async function responses(){
   assert.equal(seen,2);clean();
   response.notification.request.content.data.type='sos_alert';
   mod.IOSReminderResponse();await flush();assert.equal(seen,2);assert.equal(change,null);
+  assert.equal(routes,0);
+  response.notification.request.content.data={type:'safety_check_due',sessionId:'valid'};
+  owner='b';mod.IOSReminderResponse();await flush();assert.equal(routes,0);
+  owner='a';mod.IOSReminderResponse();await flush();assert.equal(routes,1);
+  assert.equal(cancels,1);assert.equal(seen,2);
 }
 async function lifecycle(){
   let owner='a',enabled=true,stops=0,returns=0,changed,previous;

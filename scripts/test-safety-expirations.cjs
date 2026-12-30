@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.resolve('services/SafetyExpirationRuntime.ts
 const homeSource = fs.readFileSync(path.resolve('app/(tabs)/index.tsx'), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const flush = async () => { for (let i = 0; i < 30; i += 1) await Promise.resolve(); };
-function fixture(initial = null, os = 'ios') {
+function fixture(initial = null, os = 'ios', voiceOperation = false, response = null) {
   let now = 1_000_000;
   let stored = initial;
   let deliveries = 0;
@@ -51,6 +51,8 @@ function fixture(initial = null, os = 'ios') {
   };
   const exports = {};
   const modules = {
+    '@/backend/config': { supabaseConfig: { url: 'https://lwkxufnbjrpsehdkfmgy.supabase.co' } },
+    'expo-modules-core': { uuid: { v4: () => 'abcdef01-2345-4678-9123-0123456789ab' } },
     'react-native': { Platform: { OS: os } },
     '@/modules/safemelink-safety': { SafeMeLinkSafety: native },
     '@/storage/SafetyExpirationStorage': { SafetyExpirationStorage: storage },
@@ -65,7 +67,7 @@ function fixture(initial = null, os = 'ios') {
     '@/services/SOSService': { SOSService: { completeSOS: async (_user, options) => {
       deliveries += 1; operationIds.push(options.escalationOperationId);
       if (interrupted) return new Promise(() => {});
-      return {};
+      return response ?? { pushResult: { sosCreated: true, sosId: options.escalationOperationId ?? 'legacy' } };
     } } },
     '@/services/VoiceProtectionRuntime': { VoiceProtectionRuntime: {
       notifySOSExecutionStarted() {}, notifySOSCompleted() {}, notifySOSFailed() {}, wakeBackgroundTask() {},
@@ -73,7 +75,7 @@ function fixture(initial = null, os = 'ios') {
   };
   class Clock extends Date { constructor(value) { super(value === undefined ? now : value); } static now() { return now; } }
   const load = () => {
-    vm.runInNewContext(compiled, { exports, require: (name) => { assert.ok(modules[name], name); return modules[name]; }, Date: Clock, console });
+    vm.runInNewContext(compiled, { exports, require: (name) => { assert.ok(modules[name], name); return modules[name]; }, Date: Clock, console, process: { env: { EXPO_PUBLIC_IOS_VOICE_OPERATION: voiceOperation ? '1' : '0' } } });
   };
   load();
   return {
@@ -114,7 +116,9 @@ async function main() {
       compilerOptions: { module: ts.ModuleKind.CommonJS },
     }).outputText;
     const modules = {
-      'react-native': { AppRegistry: { registerHeadlessTask(name) { assert.equal(name, 'SafeMeLinkSafetyEscalation'); } } },
+      '@/backend/config': { supabaseConfig: { url: 'https://lwkxufnbjrpsehdkfmgy.supabase.co' } },
+    'expo-modules-core': { uuid: { v4: () => 'abcdef01-2345-4678-9123-0123456789ab' } },
+    'react-native': { AppRegistry: { registerHeadlessTask(name) { assert.equal(name, 'SafeMeLinkSafetyEscalation'); } } },
       '@/modules/safemelink-safety': { SafeMeLinkSafety: { isCurrentDeadline: () => current,
         cancelDeadlines() { current = false; } } },
       '@/services/SOSSessionTimeout': { getSOSSessionWithTimeout: async () => ({ user: { id: sessionUser } }) },
@@ -276,7 +280,9 @@ async function main() {
       'expo-notifications': { AndroidImportance: { HIGH: 4 }, SchedulableTriggerInputTypes: { DATE: 'date' },
         getPermissionsAsync: async () => ({ granted: true }),
         scheduleNotificationAsync: async (request) => { scheduled += 1; assert.equal(request.trigger.date, 1_060_000); } },
-      'react-native': { Platform: { OS: 'android' }, Alert: { alert() {} }, Linking: { openSettings: async () => {} } },
+      '@/backend/config': { supabaseConfig: { url: 'https://lwkxufnbjrpsehdkfmgy.supabase.co' } },
+    'expo-modules-core': { uuid: { v4: () => 'abcdef01-2345-4678-9123-0123456789ab' } },
+    'react-native': { Platform: { OS: 'android' }, Alert: { alert() {} }, Linking: { openSettings: async () => {} } },
       '@/modules/safemelink-safety': { SafeMeLinkSafety: { canScheduleExactAlarms: () => allowed,
         armDeadlines: async () => { armed += 1; return true; } } },
       '@/services/SafetyOperation': { SafetyOperationError: class extends Error {}, reportSafetyError() {}, withSafetyTimeout: async (p) => p },

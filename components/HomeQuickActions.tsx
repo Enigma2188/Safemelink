@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { InterfaceMode } from '@/storage/InterfaceModeStorage';
 
 type Props = {
@@ -23,12 +23,12 @@ export function HomeQuickActions({ mode = 'complete', onPanel, onNavigate }: Pro
   const essentialActions = [
     { ...actions[2], label: 'Proteggimi', hint: 'Apri la Protezione Vocale' },
     { ...actions[1] },
-    { ...actions[6], label: 'Qualcosa non va', hint: 'Segnala una situazione che ti preoccupa' },
+    Platform.OS==='ios'?actions[0]:{ ...actions[6], label: 'Qualcosa non va', hint: 'Segnala una situazione che ti preoccupa' },
   ];
   const secondaryActions = [actions[0], actions[3], actions[4], actions[5]];
   const visibleActions = mode === 'essential'
-    ? (showMore ? secondaryActions : essentialActions)
-    : actions;
+    ? (showMore ? (Platform.OS==='ios'?secondaryActions.slice(1):secondaryActions) : essentialActions)
+    : Platform.OS==='ios'?actions.slice(0,6):actions;
 
   return (
     <View style={styles.section}>

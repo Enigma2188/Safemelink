@@ -1,24 +1,28 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {AppState,Linking,Pressable,StyleSheet,Text,View} from 'react-native';
 import {inspectIOS} from '@/services/IOSDiagnostics';
-import {iosPushStatus} from './PushTokenRegistrar';
+import {iosPushStatus,retryIOSPush} from './PushTokenRegistrar';
 import {nearbyStopUnconfirmed,stopNearby} from '@/services/IOSNearby';
 
 export function IOSDiagnostics({owner}:{owner:string}){
   const [lines,setLines]=useState<string[]>([]);
   const [busy,setBusy]=useState(false);
   const epoch=useRef(0);
-  const refresh=useCallback(async()=>{
+  const refresh=useCallback(async(retry=false)=>{
     const n=++epoch.current;
     setBusy(true);
     try{
+      const status=retry?await retryIOSPush(owner):undefined;
+      if(n!==epoch.current)return;
       const data=await inspectIOS(owner);
-      if(n===epoch.current)setLines([...data,'Registrazione push · '+iosPushStatus(owner)]);
+      if(n===epoch.current)setLines([...data,'Registrazione push · '+(status??iosPushStatus(owner))]);
     }catch{if(n===epoch.current)setLines(['Diagnosi non disponibile. Riprova.']);}
     finally{if(n===epoch.current)setBusy(false);}
   },[owner]);
   useEffect(()=>{
     const generation=epoch;
+    setLines([]);
+    setBusy(false);
     const sub=AppState.addEventListener('change',s=>{if(s==='active' && generation.current>0)void refresh();});
     return ()=>{++generation.current;sub.remove();};
   },[refresh]);
@@ -28,7 +32,11 @@ export function IOSDiagnostics({owner}:{owner:string}){
     {!!lines.length && <>
       <Text style={s.list} selectable>{lines.join('\n')}</Text>
       <Text style={s.copy}>Una registrazione confermata non garantisce la consegna. Per gli avvisi verifica anche Full immersion. Per la voce usa la prova senza invio.</Text>
-      {nearbyStopUnconfirmed() && <Pressable style={s.button} accessibilityRole="button" onPress={()=>void stopNearby().catch(()=>undefined).then(refresh)}>
+      <Pressable style={s.button} accessibilityRole="button" disabled={busy} onPress={()=>void refresh(true)}>
+        <Text style={s.link}>Riprova registrazione avvisi</Text>
+      </Pressable>
+      <Text style={s.copy}>Può chiedere il permesso per le notifiche. Non invia un avviso di prova. Checkpoint e Torno a casa restano promemoria locali.</Text>
+      {nearbyStopUnconfirmed() && <Pressable style={s.button} accessibilityRole="button" onPress={()=>void stopNearby().catch(()=>undefined).then(()=>refresh())}>
         <Text style={s.link}>Riprova a fermare il GPS dei vicini</Text>
       </Pressable>}
       <Pressable style={s.button} accessibilityRole="button" onPress={()=>void Linking.openSettings().catch(()=>setLines(['Apri Impostazioni → SafeMeLink.']))}>

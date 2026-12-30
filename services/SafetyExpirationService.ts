@@ -103,8 +103,9 @@ export const SafetyExpirationService = {
     });
   },
 
-  async startManual(userId: string, expiresAt: string) {
-    return this.schedule(userId, 'manual_sos', expiresAt, expiresAt, 0);
+  async startManual(userId: string, expiresAt: string, voiceCountdown=false) {
+    const id=Platform.OS==='ios' && voiceCountdown ? 'ios-voice/'+expiresAt : expiresAt;
+    return this.schedule(userId, 'manual_sos', id, expiresAt, 0);
   },
 
   async reconcile(userId: string) {
@@ -117,8 +118,8 @@ export const SafetyExpirationService = {
     return SafetyExpirationRuntime.get(userId);
   },
 
-  async expedite(userId: string) {
+  async expedite(userId: string, expectedSession?: string) {
     await withSafetyTimeout(VoiceProtectionService.ensureSafetyMonitoring(userId), 'service_start', 15_000);
-    return SafetyExpirationRuntime.expedite(userId);
+    return SafetyExpirationRuntime.expedite(userId, expectedSession);
   },
 };

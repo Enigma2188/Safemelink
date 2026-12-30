@@ -6,10 +6,10 @@ import { SOSNetworkPresenceRepository } from '@/backend/repositories/SOSNetworkP
 import { requireSupabaseClient } from '@/backend/supabaseClient';
 
 const name='SML_IOS_NEARBY_R10'; // Retain the native registration name for upgrades.
-const duration=60*60000;
+const durations=[30,60,120];
 type Fix=Location.LocationObject;
 type Trial={
-  owner:string; start:number; last:number; attempted:number; busy:boolean; running:boolean;
+  owner:string; duration:number; start:number; last:number; attempted:number; busy:boolean; running:boolean;
   failed:boolean; latest?:Fix;
 };
 let trial:Trial|null=null;
@@ -53,7 +53,7 @@ function stop(reason:string){
 export function stopNearby(){return stop('Prova GPS terminata.');}
 export function nearbyState(owner:string){
   return trial?.owner===owner?{
-    running:trial.running,last:trial.last,failed:trial.failed,until:trial.start+duration,
+    running:trial.running,last:trial.last,failed:trial.failed,until:trial.start+trial.duration,
   }:null;
 }
 export function nearbyMessage(owner:string){
@@ -61,7 +61,7 @@ export function nearbyMessage(owner:string){
   return ended?.owner===owner?ended.reason:'';
 }
 export const nearbyStopUnconfirmed=()=>uncertain;
-const expired=(c:Trial)=>Date.now()<c.start || Date.now()>=c.start+duration;
+const expired=(c:Trial)=>Date.now()<c.start || Date.now()>=c.start+c.duration;
 const always=(p:Location.LocationPermissionResponse)=>p.granted && (!p.ios || p.ios.scope==='always');
 function active(c:Trial){
   return c===trial && c.running && !expired(c) && AppState.currentState==='background';
@@ -92,9 +92,10 @@ export async function resumeNearby(){
     await endIfCurrent(c,'Consenso non verificabile. Prova GPS fermata.');
   }
 }
-export function startNearby(owner:string){
+export function startNearby(owner:string,minutes=60){
+  if(!durations.includes(minutes))return Promise.reject(Error());
   if(Platform.OS!=='ios'||!owner||trial||AppState.currentState!=='active')return Promise.reject(Error());
-  const current:Trial={owner,start:Date.now(),last:0,attempted:0,busy:false,running:false,failed:false};
+  const current:Trial={owner,duration:minutes*60000,start:Date.now(),last:0,attempted:0,busy:false,running:false,failed:false};
   trial=current;
   ended=undefined;
   notify();

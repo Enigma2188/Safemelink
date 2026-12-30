@@ -1,8 +1,10 @@
+import { voiceNative, wakeLockedCountdown } from '@/services/IOSVoiceBridge';
 import { usableCurrentFix, usableHomeFix } from '@/services/IOSHomeFix';
 import { IOSCountdownPanel } from '@/components/IOSCountdownPanel';
 import { countdownEnabled } from '@/services/IOSCountdown';
 import { IOSNearbyPanel } from '@/components/IOSNearbyPanel';
 import { renewal, type Consent } from '@/services/IOSRearm';
+import { messageChoices, openMessage } from '@/services/IOSTrustedMessage';
 import { IOSLocalCheck } from '@/services/IOSLocalCheck';
 import { IOSLocalChecks } from '@/components/IOSLocalChecks';
 import { IOSLiveStatus, IOSPermissions } from '@/components/IOSStatus';
@@ -37,7 +39,9 @@ import {
 import { SOSLiveLocationService } from '@/services/SOSLiveLocationService';
 import { SOSLaunchRuntime } from '@/services/SOSLaunchRuntime';
 import { SafetyExpirationService } from '@/services/SafetyExpirationService';
-import { SafetyExpirationRuntime } from '@/services/SafetyExpirationRuntime';
+import { inspectVoiceOutcome, missedVoiceOutcome, unknownVoiceOutcome } from '@/services/IOSVoiceOutcome';
+import type { SafetyExpirationSchedule } from '@/storage/SafetyExpirationStorage';
+import { isIOSVoice, SafetyExpirationRuntime } from '@/services/SafetyExpirationRuntime';
 import { getSafetyErrorMessage, reportSafetyError, withSafetyTimeout } from '@/services/SafetyOperation';
 import {
   VoiceProtectionRuntime,
@@ -327,6 +331,14 @@ export default function HomeScreen() {
   const isHomeFocused = useIsFocused();
   const userId = session?.user.id ?? null;
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
+  const [voiceIssue, setVoiceIssue] = useState<{
+    owner: string; schedule: SafetyExpirationSchedule; message: string;
+  } | null>(null);
+  const voiceCheck = useRef(0);
+  useEffect(() => {
+    voiceCheck.current++;
+    setVoiceIssue(null);
+  }, [userId]);
   const [safetyError, setSafetyError] = useState('');
   const safetyOwnerRef = useRef<string | null>(null);
   const manualArmRef = useRef<Promise<unknown> | null>(null);
@@ -363,6 +375,27 @@ export default function HomeScreen() {
   const [goHomeError, setGoHomeError] = useState('');
   const [goHomeErrorAction, setGoHomeErrorAction] = useState<GoHomeErrorAction>(null);
   const [drawerVisible, setDrawerVisible] = useState(false);
+  const nativeVoiceTicket=useRef<string|null>(null);
+  useEffect(()=>{
+    if(Platform.OS!=='ios')return;
+    const release=()=>{
+      const ticket=nativeVoiceTicket.current;
+      nativeVoiceTicket.current=null;
+      if(ticket)LocationService.clearVoiceFix(ticket);
+      if(ticket)void voiceNative()?.disarm(ticket).catch(()=>undefined);
+    };
+    return release;
+  },[userId]);
+  useEffect(()=>{
+    const ticket=nativeVoiceTicket.current;
+    if(ticket && status!=='countdown' && status!=='sending'){
+      nativeVoiceTicket.current=null;
+      LocationService.clearVoiceFix(ticket);
+      void voiceNative()?.disarm(ticket).catch(()=>undefined);
+    }
+  },[status]);
+  const [voiceCompact,setVoiceCompact]=useState(false);
+  const resumeLocked=useRef(false);
   const resumeVoice=useRef(0);
   const rearmAfterClose=useRef<Consent|null>(null);
   const eventNow=useRef(activeEvent);
@@ -371,12 +404,12 @@ export default function HomeScreen() {
     if(Platform.OS!=='ios')return;
     const reset=()=>{resumeVoice.current=0;rearmAfterClose.current=null;};
     if(!isHomeFocused || isOffline || drawerVisible)reset();
-    const sub=AppState.addEventListener('change',state=>{if(state!=='active')reset();});
+    const sub=AppState.addEventListener('change',state=>{if(state!=='active' && !rearmAfterClose.current?.locked)reset();});
     return ()=>{reset();sub.remove();};
   },[userId,isHomeFocused,isOffline,drawerVisible]);
   const [musicFilter,setMusicFilter]=useState(false);
   const [voiceDraft,setVoiceDraft] = useState({owner:'',phrase:''});
-  useEffect(()=>{setMusicFilter(false);setVoiceDraft({owner:'',phrase:''});setVoiceOpen(false);},[userId]);
+  useEffect(()=>{setVoiceCompact(false);setMusicFilter(false);setVoiceDraft({owner:'',phrase:''});setVoiceOpen(false);},[userId]);
   const [voiceOpen, setVoiceOpen] = useState(false);
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>('complete');
   const [activePanel, setActivePanel] = useState<HomePanel>('home');
@@ -412,6 +445,28 @@ export default function HomeScreen() {
   const drawerNavigationStartedAtRef = useRef(0);
   const logoGlowPulse = useRef(new Animated.Value(0)).current;
   const sosGlowPulse = useRef(new Animated.Value(0)).current;
+
+  const issueSchedule = voiceIssue?.owner === userId ? voiceIssue?.schedule : undefined;
+  const verifyVoice = useCallback(async () => {
+    if (!userId || !issueSchedule?.iosVoiceId || issueSchedule.iosVoiceMissed ||
+        activeUserIdRef.current !== userId) return;
+    const seq = ++voiceCheck.current;
+    const message = await inspectVoiceOutcome(userId, issueSchedule);
+    const current = await SafetyExpirationRuntime.get(userId).catch(() => null);
+    if (voiceCheck.current !== seq || activeUserIdRef.current !== userId ||
+        current?.phase !== 'failed' || current.sessionId !== issueSchedule.sessionId ||
+        current.iosVoiceId !== issueSchedule.iosVoiceId) return;
+    setVoiceIssue(prev => prev?.schedule === issueSchedule ? { ...prev, message } : prev);
+  }, [userId, issueSchedule]);
+  useEffect(() => {
+    if (!issueSchedule?.iosVoiceId || isOffline) return;
+    if (AppState.currentState === 'active') void verifyVoice();
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') void verifyVoice();
+    });
+    const requests = voiceCheck;
+    return () => { requests.current++; sub.remove(); };
+  }, [verifyVoice, issueSchedule, isOffline]);
 
   const latestEvent = useMemo(() => lastEvents[0], [lastEvents]);
   activeUserIdRef.current = userId;
@@ -612,17 +667,35 @@ export default function HomeScreen() {
     if (source === 'manual' && activeUserIdRef.current) {
       const actionUserId = activeUserIdRef.current;
       const deadline = new Date(countdownExpiresAtRef.current).toISOString();
+      const voiceCountdown=Platform.OS==='ios' && iosVoice && !!nativeVoiceTicket.current;
+      const scheduleCountdown=()=>voiceCountdown
+        ? SafetyExpirationService.startManual(actionUserId, deadline,true)
+        : SafetyExpirationService.startManual(actionUserId, deadline);
       const arm = isIOSCanonicalSOSEnabled()
         ? IOSCanonicalSOSService.prepareNewEmergency(actionUserId).then(() => {
-          if (activeUserIdRef.current !== actionUserId || statusRef.current !== 'countdown') {
+          if (activeUserIdRef.current !== actionUserId || statusRef.current !== 'countdown' || manualArmRef.current !== arm) {
             throw new Error('Avvio SOS V2 annullato o account cambiato.');
           }
-          return SafetyExpirationService.startManual(actionUserId, deadline);
+          return scheduleCountdown();
         })
-        : SafetyExpirationService.startManual(actionUserId, deadline);
+        : scheduleCountdown();
       manualArmRef.current = arm;
+      const ticket = nativeVoiceTicket.current;
+      if (voiceCountdown && ticket) {
+        const stillCurrent = () => activeUserIdRef.current === actionUserId &&
+          nativeVoiceTicket.current === ticket && statusRef.current === 'countdown' &&
+          manualArmRef.current === arm && countdownExpiresAtRef.current === Date.parse(deadline);
+        const api = voiceNative();
+        if (api) void wakeLockedCountdown(api, ticket, Date.parse(deadline), arm, stillCurrent,
+          () => SafetyExpirationRuntime.processDue(actionUserId, 'ios-voice/' + deadline)
+        ).catch(() => {
+          if (stillCurrent()) setSafetyError('Apri l’app e verifica il conto alla rovescia vocale.');
+        });
+        void LocationService.prepareVoiceFix(actionUserId, ticket);
+      }
       void arm.catch(() => {
         reportSafetyError('manual_arm');
+        if (manualArmRef.current !== arm) return;
         if (activeUserIdRef.current === actionUserId && statusRef.current === 'countdown') {
           setSafetyError('Impossibile avviare il controllo in background. Riprova.');
           statusRef.current = 'idle';
@@ -845,7 +918,16 @@ export default function HomeScreen() {
         });
       }
       if (restoredActiveEvent) {
-        void SafetyExpirationService.cancel(loadUserId).catch(() => reportSafetyError('active_sos_cleanup'));
+        if (Platform.OS !== 'ios') {
+          void SafetyExpirationService.cancel(loadUserId).catch(() => reportSafetyError('active_sos_cleanup'));
+        } else void SafetyExpirationRuntime.get(loadUserId).then(async current => {
+          if (!current || activeUserIdRef.current !== loadUserId) return;
+          if (isIOSVoice(current) && current.phase !== 'waiting') {
+            await SafetyExpirationRuntime.processDue(loadUserId);
+            return;
+          }
+          await SafetyExpirationService.cancel(loadUserId, current.kind, current.sessionId);
+        }).catch(() => reportSafetyError('active_sos_cleanup'));
         if (storedCheckpoint) {
           void clearPersistedCheckpoint(loadUserId);
         }
@@ -1047,18 +1129,20 @@ export default function HomeScreen() {
   );
 
   const cancelSOS = () => {
+    const cancellingArm = manualArmRef.current;
+    if (nativeVoiceTicket.current) LocationService.clearVoiceFix(nativeVoiceTicket.current);
     rearmAfterClose.current=null;resumeVoice.current=0;
     if (userId) {
       VoiceProtectionRuntime.cancelScheduledSOS(userId);
       void SafetyExpirationService.cancel(userId, 'manual_sos').then((cancelled) => {
-        if (!cancelled && activeUserIdRef.current === userId) {
+        if (!cancelled && activeUserIdRef.current === userId && cancellingArm === manualArmRef.current && statusRef.current === 'idle') {
           statusRef.current = 'sending';
           setStatus('sending');
           setSafetyError('L’invio SOS è già iniziato. Attendi l’esito prima di disattivarlo.');
         }
       }).catch(() => {
         reportSafetyError('manual_cancel');
-        setSafetyError('Annullamento non confermato. Verifica lo stato dell’SOS.');
+        if (activeUserIdRef.current === userId && cancellingArm === manualArmRef.current) setSafetyError('Annullamento non confermato. Verifica lo stato dell’SOS.');
       });
     }
     statusRef.current = 'idle';
@@ -1785,7 +1869,7 @@ export default function HomeScreen() {
     setStatus('active');
   }, []);
 
-  const completeSOS = useCallback(async () => {
+  const completeSOS = useCallback(async (timerExpired=false) => {
     if (sosCompletionInFlightRef.current) {
       return;
     }
@@ -1802,9 +1886,18 @@ export default function HomeScreen() {
     }
     sosCompletionInFlightRef.current = true;
     try {
-      await manualArmRef.current;
-      if (activeUserIdRef.current === userId && statusRef.current === 'countdown') {
-        await SafetyExpirationService.expedite(userId);
+      const arm = manualArmRef.current;
+      const ticket = nativeVoiceTicket.current;
+      const due = countdownExpiresAtRef.current;
+      await arm;
+      if (activeUserIdRef.current === userId && statusRef.current === 'countdown' &&
+          arm === manualArmRef.current && due === countdownExpiresAtRef.current && ticket === nativeVoiceTicket.current) {
+        if (Platform.OS === 'ios' && due && ticket) {
+          if (timerExpired) await SafetyExpirationRuntime.processDue(userId,'ios-voice/'+new Date(due).toISOString());
+          else await SafetyExpirationService.expedite(userId,'ios-voice/'+new Date(due).toISOString());
+        } else if (Platform.OS === 'ios' && due) {
+          await SafetyExpirationService.expedite(userId,new Date(due).toISOString());
+        } else await SafetyExpirationService.expedite(userId);
       }
     } catch {
       reportSafetyError('manual_expedite');
@@ -1822,7 +1915,23 @@ export default function HomeScreen() {
     });
     const removePhase = SafetyExpirationRuntime.onPhaseChanged((owner, schedule) => {
       if (owner !== activeUserIdRef.current) return;
+      if (!schedule || schedule.phase !== 'failed' || !isIOSVoice(schedule)) {
+        voiceCheck.current++;
+        setVoiceIssue(null);
+      }
       if (schedule?.phase === 'failed') {
+        if(Platform.OS==='ios' && schedule.kind==='manual_sos' && schedule.sessionId.startsWith('ios-voice/')){
+          rearmAfterClose.current=null;resumeVoice.current=0;
+          countdownExpiresAtRef.current=null;
+          if(statusRef.current==='countdown'||statusRef.current==='sending'){
+            statusRef.current='idle';setStatus('idle');
+          }
+          setVoiceIssue(previous => previous?.owner === owner &&
+            previous.schedule.sessionId === schedule.sessionId &&
+            previous.schedule.iosVoiceId === schedule.iosVoiceId ? previous :
+            { owner, schedule, message: schedule.iosVoiceMissed ? missedVoiceOutcome : unknownVoiceOutcome });
+          return;
+        }
         setSafetyError('SOS non completato. Verifica lo stato e riprova dalla Home.');
         checkpointStatusRef.current = 'idle';
         goHomeStatusRef.current = 'idle';
@@ -1922,9 +2031,9 @@ export default function HomeScreen() {
         setStatus('idle');
         const message = 'Non è stato possibile completare l’SOS. Controlla posizione e connessione.';
         if (AppState.currentState === 'active') {
-          Alert.alert('SOS non inviato', message);
+          Alert.alert(Platform.OS === 'ios' ? 'Esito SOS non confermato' : 'SOS non inviato', message);
         } else {
-          setPushDeliveryNotice('SOS non completato. Riapri SafeMeLink e riprova.');
+          setPushDeliveryNotice(Platform.OS === 'ios' ? 'Esito SOS non confermato. Controlla lo stato.' : 'SOS non completato. Riapri SafeMeLink e riprova.');
         }
       },
     );
@@ -2062,7 +2171,7 @@ export default function HomeScreen() {
           ) {
             return;
           }
-          void completeSOS();
+          void completeSOS(true);
         }
         return;
       }
@@ -2350,6 +2459,7 @@ export default function HomeScreen() {
       setPushDeliveryNotice(null);
       setRemainingSeconds(SAFETY_TIMER_SECONDS);
       setStatus('idle');
+      resumeLocked.current=!!rearmAfterClose.current?.locked;
       resumeVoice.current=Platform.OS==='ios' && AppState.currentState==='active' && voiceOpen
         ? renewal(rearmAfterClose.current,actionUserId,eventNow.current,confirmed,Date.now()) : 0;
       rearmAfterClose.current=null;
@@ -2417,6 +2527,28 @@ export default function HomeScreen() {
         }
         return;
       }
+      if(Platform.OS==='ios'){
+        if(!userId||activeEvent.canonicalV2)return;
+        const valid=()=>activeUserIdRef.current===userId&&eventNow.current?.id===activeEvent.id&&
+          statusRef.current==='active'&&AppState.currentState==='active';
+        const options=messageChoices(contacts);
+        if(!options.length){Alert.alert('Messaggi','Nessun contatto con un numero valido.');return;}
+        const compose=async(phone:string)=>{
+          try{
+            if(!valid())return;
+            const current=await ContactsService.listCached(userId);
+            if(!valid())return;
+            if(!messageChoices(current).some(v=>v.phone===phone))throw Error();
+            const result=await openMessage(phone,activeEvent.message);
+            if(!valid()||result==='cancelled')return;
+            Alert.alert('Messaggi',result==='submitted'?'Messaggio affidato a iOS. Consegna non verificata.':'Invio non confermato. Controlla Messaggi.');
+          }catch{if(valid())Alert.alert('Messaggi','Verifica contatti e disponibilità di Messaggi.');}
+        };
+        Alert.alert('A chi vuoi scrivere?', 'Verifica destinatario e posizione, poi premi Invia in Messaggi.',[
+          ...options.map(v=>({text:v.label,onPress:()=>{setTimeout(()=>void compose(v.phone),400);}})),
+          {text:'Annulla',style:'cancel'}]);
+        return;
+      }
       await SOSService.sendSmsFallback(activeEvent, contacts);
     } catch {
       Alert.alert('Condivisione SOS', 'Non riesco ad aprire il messaggio SMS.');
@@ -2435,7 +2567,7 @@ export default function HomeScreen() {
   };
 
   const openPanel = (panel: HomePanel) => {
-    setVoiceOpen(false);
+    setVoiceCompact(false);setVoiceOpen(false);
     resumeVoice.current=0;rearmAfterClose.current=null;
     setActivePanel(panel);
     setDrawerVisible(false);
@@ -2443,6 +2575,7 @@ export default function HomeScreen() {
   };
 
   const showVoice = () => {
+    if(voiceOpen&&voiceCompact){setVoiceCompact(false);return;}
     openPanel('home');
     setVoiceOpen(true);
   };
@@ -2580,23 +2713,57 @@ export default function HomeScreen() {
         <View style={styles.iconButtonGhost} />
       </View>
 
+      {voiceIssue && voiceIssue.owner === userId ? (
+        <View accessibilityLiveRegion="polite">
+          <Text style={styles.subtitle}>{voiceIssue.message}</Text>
+          {voiceIssue.schedule.iosVoiceId && !voiceIssue.schedule.iosVoiceMissed ? (
+            <Pressable accessibilityRole="button" onPress={() => void verifyVoice()}>
+              <Text style={styles.secondaryActionText}>Verifica sul server senza reinviare</Text>
+            </Pressable>
+          ) : null}
+          {voiceIssue.schedule.iosVoiceMissed && status === 'idle' && !isInitializing && !isSubmitting &&
+            checkpointStatus === 'idle' && goHomeStatus === 'idle' ? (
+            <Pressable accessibilityRole="button" onPress={() => {
+              if (userId === activeUserIdRef.current && statusRef.current === 'idle' &&
+                  checkpointStatusRef.current === 'idle' && goHomeStatusRef.current === 'idle') {
+                openPanel('home');
+                startSOSCountdown('manual');
+              }
+            }}><Text style={styles.secondaryActionText}>Avvia un nuovo conto alla rovescia manuale</Text></Pressable>
+          ) : null}
+        </View>
+      ) : null}
       {safetyError ? (
         <View accessibilityLiveRegion="polite">
           <Text style={styles.subtitle}>{safetyError}</Text>
           <Pressable onPress={() => {
-            if (userId) void SafetyExpirationService.reconcile(userId).then(() => setSafetyError('')).catch(() => reportSafetyError('manual_reconcile'));
+            if (userId) void SafetyExpirationService.reconcile(userId).then(current => {
+              if (activeUserIdRef.current === userId && current?.phase !== 'failed' &&
+                  current?.phase !== 'recoverable' && current?.phase !== 'executing') setSafetyError('');
+            }).catch(() => reportSafetyError('manual_reconcile'));
           }}><Text style={styles.secondaryActionText}>Riprova controllo</Text></Pressable>
         </View>
       ) : null}
       {Platform.OS === 'ios' && voiceOpen && status === 'idle' && activePanel === 'home' ? (
         <IOSVoicePanel key={userId ?? 'guest'}
+          compact={voiceCompact} collapse={setVoiceCompact}
+          owner={userId??''}
+          lockedTrigger={(ticket,deadline)=>{
+            if(!userId||userId!==activeUserIdRef.current||statusRef.current!=='idle'||
+              isInitializing||isSubmitting||isOffline||!isHomeFocused||drawerVisible||
+              checkpointStatus!=='idle'||goHomeStatus!=='idle'||nativeVoiceTicket.current)return false;
+            setVoiceCompact(false);nativeVoiceTicket.current=ticket;
+            rearmAfterClose.current=deadline>Date.now()?{owner:userId,until:deadline,locked:true}:null;
+            startSOSCountdown('manual',undefined,true);
+            return true;
+          }}
           filter={musicFilter} setFilter={setMusicFilter}
           phrase={voiceDraft.owner===userId ? voiceDraft.phrase : ''}
           setPhrase={phrase=>setVoiceDraft({owner:userId??'',phrase})}
           enabled={!!userId && !isInitializing && !isSubmitting && !isOffline && isHomeFocused && !drawerVisible && checkpointStatus === 'idle' && goHomeStatus === 'idle'}
           onClose={() => openPanel('home')}
           onManual={()=>{if(userId && userId===activeUserIdRef.current && statusRef.current==='idle'){openPanel('home');startSOSCountdown('manual');}}}
-          takeRenewal={()=>{const deadline=resumeVoice.current;resumeVoice.current=0;return deadline;}}
+          takeRenewal={()=>{const until=resumeVoice.current;resumeVoice.current=0;return {until,locked:resumeLocked.current};}}
           onTrigger={(deadline) => {
             if (userId && activeUserIdRef.current === userId && statusRef.current === 'idle') {
               homeScrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -2605,7 +2772,12 @@ export default function HomeScreen() {
               startSOSCountdown('manual',undefined,true);
             }
           }} />
-      ) : activePanel === 'home' && (Platform.OS !== 'ios' || status === 'idle') && (
+      ) : null}
+      {Platform.OS==='ios'&&!voiceOpen&&activePanel==='home'&&status==='idle'&&
+        <Pressable accessibilityRole="button" onPress={showVoice} style={{padding:12,borderRadius:14,backgroundColor:'#132B44'}}>
+          <Text style={{color:'#D0E3EF',textAlign:'center'}}>Protezione vocale disattivata · Apri</Text>
+        </Pressable>}
+      {activePanel === 'home' && (Platform.OS !== 'ios' || (status === 'idle' && (!voiceOpen || voiceCompact))) && (
         <View style={styles.homePanel}>
           <View style={styles.logoStage}>
             <Animated.View style={[styles.logoGlow, logoGlowAnimatedStyle]} />
@@ -2648,7 +2820,7 @@ export default function HomeScreen() {
                 sosNetwork.enabled ? 'Non disturbare' : 'Attivare la rete?',
                 sosNetwork.enabled
                   ? 'Sospendi gli avvisi dei vicini fino alla riattivazione. I contatti fidati restano abilitati.'
-                  : Platform.OS==='ios' ? 'La posizione si aggiorna con l’app aperta. Puoi scegliere una prova GPS in background di un’ora. Senza aggiornamenti la disponibilità scade.'
+                  : Platform.OS==='ios' ? 'La posizione si aggiorna con l’app aperta. Puoi scegliere una sessione GPS in background da 30 a 120 minuti. Senza aggiornamenti la disponibilità scade.'
                   : 'La disponibilità scade se la posizione non viene aggiornata.',
                 [{ text: 'Annulla', style: 'cancel' },
                   { text: sosNetwork.enabled ? 'Sospendi' : 'Attiva', onPress: () => void toggleSOSNetwork() }],
@@ -2781,8 +2953,9 @@ export default function HomeScreen() {
       {Platform.OS==='ios' && isHomeFocused && status==='idle' && activePanel==='home' && !voiceOpen && <IOSPermissions/>}
       {countdownEnabled() && userId && status==='idle' && isHomeFocused && activePanel==='home' && !voiceOpen &&
         <IOSCountdownPanel key={userId} owner={userId} offline={isOffline || isSubmitting || isInitializing} refresh={loadSOSData}/>}
-      {isIOSWatchdogEnabled() && userId && (activePanel === 'checkpoint' || activePanel === 'goHome') ? (
-        <IOSWatchdogPanel key={`${userId}:${activePanel}`} userId={userId}
+      {((isIOSWatchdogEnabled() && userId && (activePanel === 'checkpoint' || activePanel === 'goHome')) ||
+        (isIOSWatchdogEnabled() && userId && activePanel==='home' && isHomeFocused && status==='idle' && !voiceOpen)) ? (
+        <IOSWatchdogPanel activeOnly={activePanel==='home'} key={`${userId}:${activePanel}`} userId={userId}
           mode={activePanel === 'checkpoint' ? 'CHECKPOINT' : 'HOME_RETURN'} blocked={isOffline || status !== 'idle'}
           transport={goHomeTransportMode} setTransport={(mode) => void selectGoHomeTransportMode(mode)}
           configureHome={confirmHomeLocationChange} refreshSOS={loadSOSData} openSettings={() => router.push('/settings' as Href)}
@@ -2790,7 +2963,8 @@ export default function HomeScreen() {
             const actionUserId = userId;
             const destination = await GoHomeStorage.getHomeLocation(actionUserId);
             if (!destination) throw new Error('Salva prima la posizione Casa.');
-            const position = await LocationService.getCurrentLocation({ timeoutMs: INTERACTIVE_LOCATION_TIMEOUT_MS });
+            const position = await LocationService.getCurrentLocation({ timeoutMs: INTERACTIVE_LOCATION_TIMEOUT_MS, allowLastKnownLocation:false });
+            if (!usableHomeFix(position,destination,Date.now()) || AppState.currentState!=='active') throw Error('Posizione non verificata.');
             if (activeUserIdRef.current !== actionUserId) throw new Error('Account cambiato.');
             return estimateGoHomeMinutes(calculateDistanceKm(position, destination), goHomeTransportMode);
           }} />

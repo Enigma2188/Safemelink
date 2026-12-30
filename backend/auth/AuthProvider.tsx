@@ -3,6 +3,7 @@ import { createContext, type PropsWithChildren, useContext, useEffect, useMemo, 
 import { stopNearby } from '@/services/IOSNearby';
 import { IOSCountdown, countdownEnabled } from '@/services/IOSCountdown';
 import { IOSCanonicalSOSService } from '@/services/IOSCanonicalSOSService';
+import { IOSPilotControl } from '@/services/IOSPilotControl';
 import { IOSLocalCheck } from '@/services/IOSLocalCheck';
 import { Alert, AppState, Platform } from 'react-native';
 
@@ -361,7 +362,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
           return;
         }
 
-        if (isIOSCanonicalSOSEnabled()) {
+        if (Platform.OS==='ios') {
           if (iosLogoutInFlight.current) return;
           iosLogoutInFlight.current = true;
         }
@@ -370,6 +371,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
         try {
           if (session) {
+            if (Platform.OS==='ios') await IOSPilotControl.beforeLogout(session.user.id);
             if (isIOSCanonicalSOSEnabled()) await IOSLogoutSafety.prepare(session.user.id);
             if(countdownEnabled()){
               const pending=await IOSCountdown.reconcile(session.user.id,(id,op)=>IOSCanonicalSOSService.adoptWatchdog(id,op));
@@ -407,8 +409,9 @@ export function AuthProvider({ children }: PropsWithChildren) {
             Alert.alert('Disconnessione sospesa', notice);
           } else setError(getErrorMessage(logoutError));
         } finally {
+          if (Platform.OS==='ios' && session) IOSPilotControl.release(session.user.id);
           if (isIOSCanonicalSOSEnabled() && session) IOSLogoutSafety.release(session.user.id);
-          if (isIOSCanonicalSOSEnabled()) iosLogoutInFlight.current = false;
+          if (Platform.OS==='ios') iosLogoutInFlight.current = false;
           setIsSubmitting(false);
         }
       },

@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ContactsService, type TrustedContact } from '@/services/ContactsService';
 import { useAuth } from '@/backend/auth/AuthProvider';
@@ -17,6 +17,9 @@ const steps = [
 ];
 
 export default function ProtectionSignalScreen() {
+  return Platform.OS==='ios'?<Redirect href="/"/>:<ExistingSignal/>;
+}
+function ExistingSignal() {
   const { session } = useAuth();
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Partial<ProtectionSignalDraft>>({});
