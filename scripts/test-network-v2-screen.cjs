@@ -23,7 +23,7 @@ const mapController = load('services/NetworkMapController.ts', { './NetworkMapCo
 const repository = load('backend/repositories/NetworkV2Repository.ts', { '@/services/NetworkMapContractV2': contract, '@/services/NetworkCategoryRegistryV2': registry, '@/services/NetworkMapController': mapController });
 const model = load('components/network/NetworkMapModel.ts', { '@/services/NetworkMapContractV2': contract });
 const runtimeModule = load('components/network/NetworkV2ScreenController.ts', { '@/services/NetworkMapController': mapController,
-  '@/backend/repositories/NetworkV2Repository': repository, './NetworkMapModel': model });
+  '@/backend/repositories/NetworkV2Repository': repository, '@/services/NetworkMapContractV2': contract, './NetworkMapModel': model });
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const marker = (territory = id(99), status = 'ACTIVE') => ({ schemaVersion: 2, publicId: id(1), territoryId: territory, zoneId: id(90), categoryId: 'LIGHTING',
   kind: 'OPERATIONAL_EVENT', status, resolvedAt: status === 'RESOLVED' ? '2026-11-02T12:00:00.000Z' : null,
@@ -53,7 +53,7 @@ function harness() {
     changeAuth: (value, notify = true) => { key = value; if (notify) for (const listener of [...listeners]) listener(); } };
 }
 async function initialized() { const h = harness(); assert.equal(h.calls.length, 0); h.runtime.start(); await flush(); await h.runtime.chooseTerritory(id(99)); return h; }
-function draft(runtime) { runtime.beginDraft(); runtime.chooseEventPoint({ latitude: 0.25, longitude: 0.25 }); runtime.confirmEventPoint(); runtime.editDraft({ categoryId: 'LIGHTING', description: 'Synthetic explicit event description.' }); }
+function draft(runtime) { runtime.beginDraft(); runtime.chooseEventPoint({ latitude: 0.25, longitude: 0.25 }); runtime.confirmEventPoint(); runtime.editDraft({ categoryId: 'LIGHTING', subject: 'Test lampione', placeLabel: 'Via di prova', description: 'Synthetic explicit event description.' }); }
 let passed = 0;
 const test = async (name, run) => { await run(); passed++; console.log(`PASS ${name}`); };
 (async () => {
@@ -70,7 +70,7 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
   });
   await test('manual event selection requires confirmation; double publish uses one operation, PENDING never enters map', async () => {
     const h = await initialized(), r = h.runtime; r.beginDraft();
-    r.editDraft({ categoryId: 'LIGHTING', description: 'Synthetic event description.' }); await r.publishDraft();
+    r.editDraft({ categoryId: 'LIGHTING', subject: 'Test lampione', placeLabel: 'Via di prova', description: 'Synthetic event description.' }); await r.publishDraft();
     assert.equal(h.calls.some(call => call.name === 'create_network_event_v2'), false);
     r.chooseEventPoint({ latitude: NaN, longitude: 0 }); assert.equal(r.getState().draft.point, null);
     r.chooseEventPoint({ latitude: 0.25, longitude: 0.25 }); await r.publishDraft(); assert.equal(h.opCalls, 0);
@@ -134,7 +134,7 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
     const screen = load('screens/NetworkV2Screen.native.tsx', { react, 'react/jsx-runtime': jsx, 'react-native': rn,
       '@expo/vector-icons': { Ionicons: 'Icon' },
       'react-native-safe-area-context': { SafeAreaView: 'SafeArea' }, '@/components/network/NetworkMapConnected.native': { NetworkMapConnected: 'ConnectedMap' },
-      '@/components/network/NetworkEventSocial.native': social, '@/services/NetworkCategoryRegistryV2': registry }).NetworkV2Screen;
+      '@/components/network/NetworkEventSocial.native': social, '@/services/NetworkCategoryRegistryV2': registry, '@/services/NetworkMapContractV2': contract }).NetworkV2Screen;
     const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
     const text = tree => tree == null || tree === false ? '' : typeof tree !== 'object' ? String(tree) : Array.isArray(tree) ? tree.map(text).join(' ') : text(tree.props?.children);
     for (const width of [390, 1280]) {
@@ -144,10 +144,10 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
       let tree = render(); assert.ok(nodes(tree).some(n => n.type === 'ConnectedMap'));
       const filters = nodes(tree).find(n => n.props?.accessibilityLabel === 'Filtri territoriali');
       assert.ok(filters); assert.equal(filters.props.accessibilityState.expanded, false);
-      assert.equal(text(tree).includes('Storico revisionato'), false);
+      assert.equal(text(tree).includes('Archivio territoriale'), false);
       filters.props.onPress(); tree = render();
       assert.equal(nodes(tree).find(n => n.props?.accessibilityLabel === 'Filtri territoriali').props.accessibilityState.expanded, true);
-      assert.ok(text(tree).includes('Storico revisionato'));
+      assert.ok(text(tree).includes('Archivio territoriale'));
       for (const name of ['shield-checkmark-outline', 'car-outline', 'bulb-outline', 'leaf-outline', 'information-circle-outline']) {
         assert.ok(nodes(tree).some(n => n.type === 'Icon' && n.props.name === name), `Category icon missing: ${name}`);
       }
@@ -158,7 +158,7 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
       nodes(tree).find(n => n.type === 'View' && n.props.onLayout).props.onLayout({ nativeEvent: { layout: { height: 500 } } });
       tree = render(); assert.ok(nodes(tree).find(n => n.props?.accessibilityLabel === 'Pannello NETWORK V2').props.style.at(-1).height < before);
       assert.equal(r.getState().draft.confirmed, true);
-      r.editDraft({ categoryId: 'LIGHTING', description: 'Synthetic uncertain event.' });
+      r.editDraft({ categoryId: 'LIGHTING', subject: 'Test lampione', placeLabel: 'Via di prova', description: 'Synthetic uncertain event.' });
       h.setHook(name => name === 'create_network_event_v2' ? Promise.reject(new Error('synthetic offline')) : undefined);
       await r.publishDraft(); tree = render(); assert.equal(r.getState().draft.state, 'UNKNOWN');
       const close = nodes(tree).find(n => n.type === 'Button' && text(n) === 'Chiudi');
@@ -170,6 +170,32 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
     effects.forEach(effect => effect.cleanup?.());
     for (const name of ['screens/NetworkV2Screen.native.tsx','components/network/NetworkV2ScreenController.ts','components/network/NetworkEventSocial.native.tsx'])
       assert.doesNotMatch(fs.readFileSync(path.join(root, name), 'utf8'), /NetworkPrototype|NETWORK_DEMO|Math\.random|expo-location|SOSService|sendSms|supabaseClient|expo-router/);
+  });
+  await test('event time validation, publication metadata and recent archive stay scoped', async () => {
+    const h = await initialized(), r = h.runtime;
+    assert.equal(contract.parseNetworkEventDate('31/02/2026', '10:00'), null);
+    assert.equal(contract.parseNetworkEventDate('07/11/2026', '24:00'), null);
+    draft(r); r.editDraft({ eventDate: '01/01/2000' });
+    await r.publishDraft(); assert.equal(h.opCalls, 0);
+    r.cancelDraft(); draft(r);
+    await r.publishDraft(); assert.equal(h.opCalls, 1);
+    const sent = h.calls.find(call => call.name === 'create_network_event_v2').args;
+    assert.equal(sent.target_subject, 'Test lampione'); assert.equal(sent.target_place_label, 'Via di prova');
+    assert.equal(sent.target_duration_minutes, 180);
+    assert.equal(Date.parse(sent.target_occurred_at), Math.floor(now / 60000) * 60000);
+    r.cancelDraft();
+    const archived = { publicId: id(1), categoryId:'LIGHTING', description:'Approved report',
+      authorNickname:'Public name', state:'EXPIRED', occurredAt:new Date(now - 3600000).toISOString(),
+      hasOccurrenceTime:true, subject:'Lampione spento',placeLabel:'Via di prova', validUntil:new Date(now + 60000).toISOString(),
+      comments:[{publicId:id(2),nickname:'Public reply',body:'Approved comment'}] };
+    h.setHook(name => name === 'list_network_recent_history_v2' ? reply([archived]) : undefined);
+    await r.showRecentHistory(); assert.equal(r.getState().recent.rows.length, 1);
+    assert.equal(r.getState().recent.rows[0].comments[0].body,'Approved comment');
+    h.setHook(name => name === 'list_network_recent_history_v2' ? reply([{...archived, authorUserId:'private'}]) : undefined);
+    await r.showRecentHistory(); assert.equal(r.getState().recent.phase, 'ERROR');
+    assert.equal(r.getState().recent.rows.length, 0);
+    h.changeAuth('synthetic-B'); assert.equal(r.getState().recent.rows.length, 0);
+    r.dispose();
   });
   await test('reviewed history uses separate RPCs, no author or invented event marker, expiry clears publication', async () => {
     const h = await initialized(), r = h.runtime, until = new Date(now + 5000).toISOString();

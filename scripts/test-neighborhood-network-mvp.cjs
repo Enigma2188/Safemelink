@@ -121,7 +121,7 @@ check('UI remains separate from NETWORK, location and recurring polling', () => 
   assert.match(screen, /Rete di quartiere/);
   assert.doesNotMatch(screen, /RadarProvider|useRadar|find_nearby|LocationService|latitude|longitude/);
   assert.doesNotMatch(repository, /from ['"]@\/backend\/repositories\/NetworkRepository|radar_presence|network_reports/);
-  assert.doesNotMatch(screen, /setInterval|setTimeout|watchPosition|AppState/);
+  assert.doesNotMatch(screen, /watchPosition|startLocationUpdates/);
 });
 
 check('client-visible records exclude personal identity and precise location', () => {
@@ -135,3 +135,7 @@ check('client-visible records exclude personal identity and precise location', (
 });
 
 process.stdout.write('Neighborhood Network MVP static checks passed.\n');
+
+assert.match(screen, /setInterval\(\(\) => void refresh\(\), 15000\)/);
+assert.match(screen, /clearInterval\(timer\); subscription.remove\(\)/);
+assert.match(screen, /onPress=\{inviteNearby\}/);

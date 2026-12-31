@@ -22,7 +22,7 @@ const controller = load('components/network/NetworkSocialController.ts', { '@/ba
   '@/backend/repositories/NetworkV2Repository': base, '@/services/NetworkSocialContractV2': social });
 const model = load('components/network/NetworkMapModel.ts', { '@/services/NetworkMapContractV2': contract });
 const screen = load('components/network/NetworkV2ScreenController.ts', { '@/services/NetworkMapController': map,
-  '@/backend/repositories/NetworkV2Repository': base, './NetworkMapModel': model });
+  '@/backend/repositories/NetworkV2Repository': base, '@/services/NetworkMapContractV2': contract, './NetworkMapModel': model });
 const composition = load('services/NetworkV2Composition.ts', { '@/backend/repositories/NetworkV2Repository': base,
   '@/components/network/NetworkV2ScreenController': screen, '@/components/network/NetworkSocialController': controller,
   './NetworkWriteRecovery': load('services/NetworkWriteRecovery.ts', { '@/backend/repositories/NetworkV2Repository': base, './NetworkSocialContractV2': social }) });
@@ -142,7 +142,7 @@ async function test(name,fn){await fn();console.log('PASS '+name);passed++;}
       'react/jsx-runtime':{jsx:element,jsxs:element},'react-native':{AppState:{currentState:'active'},Pressable:'Pressable',Text:'Text',TextInput:'TextInput',View:'View',StyleSheet:{create:x=>x}}});
     const flatten=x=>!x||typeof x!=='object'?[]:Array.isArray(x)?x.flatMap(flatten):[x,...flatten(x.props?.children)];
     let tree=panel.NetworkSocialPanel({controller:h.runtime,detail:detail()});let nodes=flatten(tree);
-    assert.ok(nodes.some(n=>n.props.accessibilityLabel==='Confermo'&&n.props.disabled===false));
+    assert.ok(nodes.some(n=>n.props.accessibilityLabel==='Ancora presente'&&n.props.disabled===false));
     h.hook(name=>{if(name==='mutate_network_social_v2')throw Error('offline');});await h.runtime.act('COMMENT','Synthetic uncertain');
     tree=panel.NetworkSocialPanel({controller:h.runtime,detail:detail()});nodes=flatten(tree);
     assert.ok(nodes.some(n=>n.props.accessibilityLabel==='Verifica ricevuta'));assert.ok(!nodes.some(n=>n.props.accessibilityLabel==='Invia alla moderazione'&&n.props.disabled===false));

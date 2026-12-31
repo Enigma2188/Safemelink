@@ -51,8 +51,16 @@ export type NetworkOperationalUpdateV2 = Readonly<{
   authorRole: 'AUTHOR'; // Existing NETWORK permits author updates, not public comments.
 }>;
 
+export const NETWORK_EVENT_DURATIONS = [60, 180, 360, 720, 1440] as const;
+export type NetworkEventDuration = typeof NETWORK_EVENT_DURATIONS[number];
+export type NetworkEventInfo = Readonly<{
+  subject: string; placeLabel: string; occurredAt: string; durationMinutes: NetworkEventDuration;
+}>;
+
 export type NetworkOperationalDetailV2 = Readonly<{
   marker: NetworkOperationalMarkerV2;
+  eventInfo?: NetworkEventInfo;
+  isMine?: boolean;
   description: string;
   authorNickname: string;
   confirmations: Readonly<{
@@ -136,8 +144,27 @@ export const isNetworkMarkerV2 = (value: unknown): value is NetworkMarkerV2 => {
     month(value.period.endMonthExclusive) && value.period.endMonthExclusive > value.period.startMonth;
 };
 
+export const isNetworkEventInfo = (value: unknown): value is NetworkEventInfo =>
+  exact(value, ['subject', 'placeLabel', 'occurredAt', 'durationMinutes']) &&
+  text(value.subject, 3, 80) && text(value.placeLabel, 3, 120) &&
+  !/[\u0000-\u001f\u007f]/.test(value.subject + value.placeLabel) &&
+  instant(value.occurredAt) && NETWORK_EVENT_DURATIONS.some(minutes => minutes === value.durationMinutes);
+
+export const parseNetworkEventDate = (date: string, time: string) => {
+  const d = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(date.trim());
+  const t = /^(\d{2}):(\d{2})$/.exec(time.trim());
+  if (!d || !t || Number(d[3]) < 2000) return null;
+  const [day, month, year, hour, minute] = [d[1], d[2], d[3], t[1], t[2]].map(Number);
+  const local = new Date(year, month - 1, day, hour, minute, 0, 0);
+  if (local.getFullYear() !== year || local.getMonth() !== month - 1 || local.getDate() !== day ||
+      local.getHours() !== hour || local.getMinutes() !== minute) return null;
+  return local.toISOString();
+};
+
 export const isNetworkOperationalDetailV2 = (value: unknown): value is NetworkOperationalDetailV2 =>
-  exact(value, ['marker', 'description', 'authorNickname', 'confirmations', 'updates']) &&
+  (exact(value, ['marker', 'description', 'authorNickname', 'confirmations', 'updates']) ||
+    (exact(value, ['marker', 'description', 'authorNickname', 'confirmations', 'updates', 'eventInfo', 'isMine']) &&
+      isNetworkEventInfo(value.eventInfo) && typeof value.isMine === 'boolean')) &&
   isNetworkMarkerV2(value.marker) && value.marker.kind === 'OPERATIONAL_EVENT' &&
   text(value.description, 10, 500) && text(value.authorNickname, 2, 40) &&
   exact(value.confirmations, ['confirmedCount', 'noLongerPresentCount', 'myConfirmation']) &&

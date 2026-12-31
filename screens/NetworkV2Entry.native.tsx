@@ -9,8 +9,9 @@ const subscribeEmpty = () => () => {};
 const getEmpty = () => EMPTY_NETWORK_RECOVERY;
 
 /** Isolated composition entry; no route/export in production navigation. Owner disposes on final teardown. */
-export function NetworkV2Entry({ composition, configuration, mapProvider, onClose }: {
+export function NetworkV2Entry({ composition, configuration, mapProvider, onClose, visible = true }: {
   composition: NetworkV2Composition | null; configuration: 'READY' | 'MISSING';
+  visible?: boolean;
   mapProvider?: 'PLATFORM_DEFAULT' | 'GOOGLE_ANDROID'; onClose?: () => void;
 }) {
   // Navigation unmount must not discard an UNKNOWN write or the existing publication runtime.
@@ -20,7 +21,7 @@ export function NetworkV2Entry({ composition, configuration, mapProvider, onClos
   if (!composition) return <Text>NETWORK V2 disabilitato.</Text>;
   if (composition.recovery && !['OFF','READY','WRITING'].includes(recovery.phase)) return <NetworkRecoveryPanel recovery={composition.recovery} state={recovery} />;
   return <View style={{ flex: 1 }}>{composition.recovery && recovery.phase === 'READY' && recovery.notice ? <NetworkRecoveryPanel recovery={composition.recovery} state={recovery} /> : null}
-    <NetworkV2Screen runtime={composition.runtime} configuration={configuration} mapProvider={mapProvider} onClose={onClose}
+    <NetworkV2Screen visible={visible} runtime={composition.runtime} configuration={configuration} mapProvider={mapProvider} onClose={onClose}
     socialSlots={{ confirmations: detail => <NetworkSocialPanel key={detail.marker.publicId} controller={composition.social} detail={detail} />,
       follow: () => null, conversation: () => null, activity: () => null }} /></View>;
 }

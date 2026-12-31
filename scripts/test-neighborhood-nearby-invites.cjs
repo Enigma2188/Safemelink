@@ -41,9 +41,13 @@ has(screen, /INVITA UTENTI SAFE VICINI/, 'Nearby action visible');
 has(screen, /Invita con codice/, 'Token action retained');
 has(screen, /invitation_source === 'NEARBY'/, 'Nearby recipient wording');
 has(service, /LocationService\.getCurrentLocation\(\{ timeoutMs: 15_000, accuracy: 'high' \}\)/, 'Fresh one-shot GPS required');
-assert.doesNotMatch(service + screen, /watchPosition|setInterval|startLocationUpdates/, 'No watcher/polling');
+assert.doesNotMatch(service + screen, /watchPosition|startLocationUpdates/, 'No location watcher');
 has(service, /session\.user\.id !== userId/, 'Account switch must be rejected');
 has(repository, /invite_nearby_neighborhood_users/, 'Client invokes nearby RPC');
 has(existing, /generate_my_neighborhood_invite_token/, 'NQ flow remains');
 has(existing, /respond_to_neighborhood_invitation/, 'Accept/decline remains');
 console.log('Neighborhood nearby invitation static checks: PASS');
+
+assert.match(screen, /setInterval\(\(\) => void refresh\(\), 15000\)/);
+assert.match(screen, /clearInterval\(timer\); subscription.remove\(\)/);
+assert.match(screen, /onPress=\{inviteNearby\}/);

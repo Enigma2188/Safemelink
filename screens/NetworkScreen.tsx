@@ -449,7 +449,7 @@ export function NetworkScreen() {
                   </View>
                   <Text style={styles.description}>{report.description}</Text>
                   <Text style={styles.meta}>Zona approssimativa · {report.publicArea}</Text>
-                  <Text style={styles.meta}>{new Date(report.createdAt).toLocaleString('it-IT')}</Text>
+                  <Text style={styles.meta}>Segnalato il {new Date(report.createdAt).toLocaleDateString('it-IT')} alle {new Date(report.createdAt).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}</Text>
                   <Text style={styles.meta}>Segnalata da {report.authorNickname}</Text>
                   <SecondaryButton disabled={busy || loading} icon="reader-outline" label="DETTAGLI E AGGIORNAMENTI" onPress={() => setSelectedReport(report)} selected={false} />
                   {report.status === 'RESOLVED' ? <Text style={styles.body}>Segnalazione conclusa</Text> : null}

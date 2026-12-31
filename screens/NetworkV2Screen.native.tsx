@@ -6,15 +6,17 @@ import { NetworkMapConnected } from '@/components/network/NetworkMapConnected.na
 import { NetworkEventSocial, type NetworkV2SocialSlots } from '@/components/network/NetworkEventSocial.native';
 import type { NetworkV2ScreenController } from '@/components/network/NetworkV2ScreenController';
 import { NETWORK_CATEGORY_IDS_V2, NETWORK_CATEGORY_REGISTRY_V2 } from '@/services/NetworkCategoryRegistryV2';
-import type { NetworkOperationalMarkerV2 } from '@/services/NetworkMapContractV2';
+import { NETWORK_EVENT_DURATIONS, type NetworkOperationalMarkerV2 } from '@/services/NetworkMapContractV2';
 
 /** Real native presenter. Backend access is controlled by the app composition and server. */
-export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, mapProvider }: {
+export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, mapProvider, visible = true }: {
   runtime: NetworkV2ScreenController; configuration: 'READY' | 'MISSING'; onClose?: () => void; socialSlots?: NetworkV2SocialSlots;
+  visible?: boolean;
   mapProvider?: 'PLATFORM_DEFAULT' | 'GOOGLE_ANDROID';
 }) {
   const state = useSyncExternalStore(runtime.subscribe, runtime.getState, runtime.getState);
   const { height, width } = useWindowDimensions(); const wide = width >= 1024;
+  const [places, setPlaces] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(200), [stageHeight, setStageHeight] = useState(height), [listLimit, setListLimit] = useState(30);
   useEffect(() => {
@@ -23,6 +25,13 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
     // Auth subscription remains active until owner.stop/dispose clears private state.
     return () => { subscription.remove(); };
   }, [runtime]);
+  useEffect(() => {
+    if (!visible || places) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState === 'active') void runtime.refreshVisibleMap();
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [runtime, visible, places]);
   const draft = state.draft, locked = draft?.state === 'SUBMITTING' || draft?.state === 'UNKNOWN';
   const choosingPoint = state.panel === 'DRAFT' && !!draft && !draft.locked;
   const expanded = state.panel !== 'NONE' || !state.territory;
@@ -36,21 +45,29 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
   return <SafeAreaView style={s.root} edges={['top', 'bottom']}><KeyboardAvoidingView style={s.root}
     behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
     <View style={s.stage} onLayout={event => setStageHeight(event.nativeEvent.layout.height)}>
-      <NetworkMapConnected controller={runtime.map} configuration={configuration} provider={mapProvider} camera={state.camera} selectedPublicId={state.selectedId}
+      <NetworkMapConnected controller={runtime.map} configuration={configuration} provider={mapProvider} camera={state.camera} selectedPublicId={state.selectedId} showBasePlaces={places && state.panel === 'NONE'}
         contentInsets={{ top: headerHeight + 8, bottom: wide ? 16 : panelHeight + 16, right: wide ? 440 : 8, left: 8 }}
         onViewportChange={region => runtime.setViewport(region)} onSelect={selection => { setListLimit(30); runtime.showEvents(selection); }}
         eventDraft={choosingPoint ? { point: draft?.point ?? null, onChoose: point => runtime.chooseEventPoint(point) } : undefined} />
       <View style={[s.header, wide && s.headerWide, { maxHeight: stageHeight * 0.45 }]} onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.headerContent}>
-          <View style={s.row}><View style={s.flex}><Text style={s.eyebrow}>COMUNITÀ · TERRITORIO</Text><Text style={s.brand}>SafeMeLink <Text style={s.brandAccent}>NETWORK</Text></Text>
+          <View style={s.row}><View style={s.flex}><Text style={s.brand}>SafeMeLink <Text style={s.brandAccent}>NETWORK</Text></Text>
             <Text style={s.territory}>{state.territory?.label ?? 'Esplora il territorio'}</Text></View>
             {onClose ? button('Chiudi', onClose) : null}</View>
+          <View style={s.row}>
+            {([false,true] as const).map(value => <Pressable key={String(value)} accessibilityRole="button"
+              accessibilityState={{ selected: places === value, disabled: !!locked }}
+              disabled={!!locked} onPress={() => { runtime.closePanel(); setPlaces(value); }}
+              style={[s.chip, s.flex, places === value && s.segmentSelected]}>
+              <Text style={[s.body, places === value && s.segmentSelectedText]}>{value ? 'Posti' : 'Segnalazioni'}</Text>
+            </Pressable>)}
+          </View>
           <View style={s.row}>
             {button('Esplora qui', () => { void runtime.discover(); }, !state.authenticated || state.territoryStatus === 'LOADING' || locked)}
             <Pressable accessibilityRole="button" accessibilityLabel="Filtri territoriali" accessibilityState={{ expanded: filtersOpen }}
               onPress={() => setFiltersOpen(value => !value)} style={s.secondaryButton}><Ionicons name="options-outline" size={18} color="#BDE9FF" /><Text style={s.body}>Filtri</Text></Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Nuova segnalazione" accessibilityState={{ disabled: !state.territory || !state.authenticated || locked }}
-              disabled={!state.territory || !state.authenticated || locked} onPress={() => runtime.beginDraft()}
+              disabled={!state.territory || !state.authenticated || locked} onPress={() => { setPlaces(false); runtime.beginDraft(); }}
               style={[s.reportButton, (!state.territory || !state.authenticated || locked) && s.disabled]}>
               <Ionicons name="add" size={22} color="#062337" /><Text style={s.reportText}>Segnala</Text></Pressable>
           </View>
@@ -73,15 +90,16 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
               accessibilityState={{ selected: state.status === status }} onPress={() => { void runtime.setFilters({ status }); }} style={[s.chip, state.status === status && s.selected]}>
               <Text style={s.body}>{status === 'ACTIVE' ? 'Attive' : 'Concluse'}</Text></Pressable>)}</View>
             <View style={s.row}>{button('I miei invii', () => { void runtime.showOwn(); }, !state.authenticated || locked)}
-              {button('Storico revisionato', () => { void runtime.showHistory(); }, !state.territory || locked)}
+              {button('Archivio territoriale', () => { void runtime.showHistory(); }, !state.territory || locked)}
               {button('Informazioni', () => Alert.alert('NETWORK · Comunità e territorio', 'SafeMeLink è un progetto indipendente. I colori distinguono le categorie, non il livello di pericolo. I marker mostrano il luogo generalizzato dell’evento, non la posizione dell’autore. Poche segnalazioni non indicano una zona sicura. NETWORK non sostituisce il SOS.'))}</View>
           </> : null}
         </ScrollView>
       </View>
       <View accessibilityLabel="Pannello NETWORK V2" style={[s.panel, wide ? s.panelWide : s.panelMobile, { height: panelHeight }]}>
         <View style={s.handle} accessible={false} />
-        <View style={s.row}><Text style={[s.title, s.flex]}>{state.panel === 'DRAFT' ? 'Nuova segnalazione' : state.panel === 'DETAIL' ? 'Dettaglio' : state.panel === 'LIST' ? 'Segnalazioni' : state.panel === 'HISTORY' ? 'Storico revisionato' : state.panel === 'OWN' ? 'I miei invii' : 'Territorio'}</Text>
-          {state.panel !== 'NONE' ? button('Aggiorna', () => { if (state.panel === 'OWN') void runtime.showOwn(); else if (state.panel === 'HISTORY') void runtime.showHistory(); else void runtime.refresh(); }, state.feed.status === 'LOADING') : null}
+        <View style={s.row}><Text style={[s.title, s.flex]}>{state.panel === 'DRAFT' ? 'Nuova segnalazione' : state.panel === 'DETAIL' ? 'Dettaglio' : state.panel === 'LIST' ? 'Segnalazioni' : state.panel === 'HISTORY' ? 'Archivio territoriale' : state.panel === 'RECENT' ? 'Storico' : state.panel === 'OWN' ? 'I miei invii' : 'Territorio'}</Text>
+          {button('Storico · 7 giorni', () => { void runtime.showRecentHistory(); }, !state.territory || locked)}
+          {state.panel !== 'NONE' ? button('Aggiorna', () => { if (state.panel === 'OWN') void runtime.showOwn(); else if (state.panel === 'HISTORY') void runtime.showHistory(); else if (state.panel === 'RECENT') void runtime.showRecentHistory(); else void runtime.refresh(); }, state.feed.status === 'LOADING') : null}
           {expanded && (state.territory || state.panel !== 'NONE') ? button('Mappa', () => runtime.closePanel()) : null}</View>
         <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.content}>
           {!state.authenticated ? <Text style={s.body}>Sessione assente o non verificata. Nessun dato NETWORK viene caricato.</Text> : null}
@@ -111,6 +129,27 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
               <View style={s.wrap}>{NETWORK_CATEGORY_IDS_V2.map(id => <Pressable key={id} accessibilityRole="button" disabled={draft.locked}
                 accessibilityState={{ selected: draft.categoryId === id, disabled: draft.locked }} style={[s.chip, draft.categoryId === id && s.selected]}
                 onPress={() => runtime.editDraft({ categoryId: id })}><Text style={{ color: NETWORK_CATEGORY_REGISTRY_V2[id].color }}>{NETWORK_CATEGORY_REGISTRY_V2[id].label}</Text></Pressable>)}</View>
+              <Text style={s.body}>Oggetto</Text>
+              <TextInput accessibilityLabel="Oggetto" placeholder="Es. Lampione spento" placeholderTextColor="#B8CBE0"
+                maxLength={80} editable={!draft.locked} value={draft.subject} onChangeText={subject => runtime.editDraft({ subject })} style={s.miniInput} />
+              <Text style={s.body}>Luogo dell’evento</Text>
+              <TextInput accessibilityLabel="Luogo dell’evento" placeholder="Via, comune o riferimento pubblico" placeholderTextColor="#B8CBE0"
+                maxLength={120} editable={!draft.locked} value={draft.placeLabel} onChangeText={placeLabel => runtime.editDraft({ placeLabel })} style={s.miniInput} />
+              <Text style={s.body}>Quando è accaduto</Text>
+              <View style={s.wrap}>
+                <TextInput accessibilityLabel="Data dell’evento" placeholder="GG/MM/AAAA" placeholderTextColor="#B8CBE0"
+                  maxLength={10} editable={!draft.locked} value={draft.eventDate} onChangeText={eventDate => runtime.editDraft({ eventDate })} style={[s.miniInput, s.flex]} />
+                <TextInput accessibilityLabel="Ora dell’evento" placeholder="OO:MM" placeholderTextColor="#B8CBE0"
+                  maxLength={5} editable={!draft.locked} value={draft.eventTime} onChangeText={eventTime => runtime.editDraft({ eventTime })} style={[s.miniInput, s.flex]} />
+              </View>
+              <Text style={s.body}>Durata dal momento del fatto</Text>
+              <View style={s.wrap}>{NETWORK_EVENT_DURATIONS.map(minutes =>
+                <Pressable key={minutes} accessibilityRole="button" disabled={draft.locked}
+                  accessibilityState={{ selected: draft.durationMinutes === minutes, disabled: draft.locked }}
+                  onPress={() => runtime.editDraft({ durationMinutes: minutes })}
+                  style={[s.chip, draft.durationMinutes === minutes && s.selected]}>
+                  <Text style={s.body}>{minutes / 60} h</Text>
+                </Pressable>)}</View>
               <TextInput accessibilityLabel="Descrizione della segnalazione" placeholder="Descrivi il problema senza dati personali o accuse" placeholderTextColor="#B8CBE0"
                 multiline maxLength={500} editable={!draft.locked} value={draft.description} onChangeText={description => runtime.editDraft({ description })} style={s.input} />
               <Text style={s.muted}>{draft.description.length}/500 · minimo 10 caratteri</Text>
@@ -123,6 +162,18 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
             </> : null}
             {draft.receipt ? button('Ritira il mio invio', () => finish(draft.receipt!.publicId, 'WITHDRAWN'), !!state.finish) : null}
             {button(draft.state === 'UNKNOWN' || draft.state === 'SUBMITTING' ? 'Torna alla mappa · tentativo conservato' : draft.receipt ? 'Ho letto, torna alla mappa' : 'Annulla bozza', () => runtime.cancelDraft())}
+          </> : state.panel === 'RECENT' ? <>
+            <Text style={s.title}>Storico delle segnalazioni</Text>
+            {state.recent.phase === 'LOADING' ? <Text style={s.body}>Caricamento…</Text> : null}
+            {state.recent.phase === 'READY' && !state.recent.rows.length ? <Text style={s.body}>Nessuna segnalazione conclusa o scaduta in questa zona.</Text> : null}
+            {state.recent.rows.map(row => <View key={row.publicId} style={s.card}>
+              <Text style={s.title}>{row.subject ?? NETWORK_CATEGORY_REGISTRY_V2[row.categoryId].label}</Text>
+              {row.placeLabel ? <Text style={s.body}>{row.placeLabel}</Text> : null}
+              <Text style={s.muted}>{row.state === 'RESOLVED' ? 'Conclusa' : 'Scaduta'} · {row.hasOccurrenceTime ? 'Accaduta' : 'Pubblicata'} il {new Date(row.occurredAt).toLocaleString('it-IT')}</Text>
+              <Text style={s.body}>{row.description}</Text>
+              <Text style={s.muted}>{row.authorNickname}</Text>
+              {row.comments.map(comment => <Text key={comment.publicId} style={s.muted}>{comment.nickname} · {comment.body}</Text>)}
+            </View>)}
           </> : state.panel === 'HISTORY' ? <>
             <Text style={s.muted}>Schede territoriali revisionate: nessuna archiviazione automatica, nessun autore. Categorie storiche originarie, non convertite nei cinque filtri degli eventi V2.</Text>
             {state.history.phase === 'LOADING' ? <Text style={s.body}>Verifica dello storico autorizzato…</Text> : null}
@@ -140,12 +191,18 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
           </> : state.panel === 'DETAIL' ? <>
             {state.detailStatus === 'LOADING' ? <Text style={s.body}>Verifica del dettaglio autorizzato…</Text> : null}
             {state.detail ? <>
-              <Text style={s.title}>{NETWORK_CATEGORY_REGISTRY_V2[state.detail.marker.categoryId].label} · {state.detail.marker.status === 'ACTIVE' ? 'Attiva' : 'Conclusa'}</Text>
+              <Text style={s.title}>{state.detail.eventInfo?.subject ?? NETWORK_CATEGORY_REGISTRY_V2[state.detail.marker.categoryId].label} · {state.detail.marker.status === 'ACTIVE' ? 'Attiva' : 'Conclusa'}</Text>
               <View style={s.row}><View style={s.avatar}><Text style={s.body}>{state.detail.authorNickname.slice(0, 1)}</Text></View><Text style={s.body}>{state.detail.authorNickname}</Text></View>
-              <Text style={s.body}>{state.detail.description}</Text><Text style={s.muted}>{new Date(state.detail.marker.createdAt).toLocaleString()}</Text>
+              {state.detail.eventInfo ? <>
+                <Text style={s.body}>{state.detail.eventInfo.placeLabel}</Text>
+                <Text style={s.body}>Accaduto il {new Date(state.detail.eventInfo.occurredAt).toLocaleString('it-IT')}</Text>
+              </> : null}
+              <Text style={s.body}>{state.detail.description}</Text>
+              <Text style={s.muted}>Pubblicato il {new Date(state.detail.marker.createdAt).toLocaleString('it-IT')}</Text>
+              {state.detail.marker.status === 'ACTIVE' ? <Text style={s.muted}>Attiva fino al {new Date(state.detail.marker.validUntil).toLocaleString('it-IT')}</Text> : null}
               <NetworkEventSocial detail={state.detail} slots={socialSlots} />
-              {state.detail.marker.status === 'ACTIVE' ? button('Concludi la mia segnalazione', () => finish(state.detail!.marker.publicId, 'RESOLVED'), !!state.finish) : null}
-              {button('Ritira la mia segnalazione', () => finish(state.detail!.marker.publicId, 'WITHDRAWN'), !!state.finish)}
+              {state.detail.isMine && state.detail.marker.status === 'ACTIVE' ? button('Concludi la mia segnalazione', () => finish(state.detail!.marker.publicId, 'RESOLVED'), !!state.finish) : null}
+              {state.detail.isMine ? button('Ritira la mia segnalazione', () => finish(state.detail!.marker.publicId, 'WITHDRAWN'), !!state.finish) : null}
             </> : state.detailStatus !== 'LOADING' ? <Text style={s.muted}>Dettaglio non disponibile. Aggiorna prima di riprovare.</Text> : null}
           </> : state.panel === 'LIST' ? <>
             {!rows.length ? <Text style={s.body}>Nessuna segnalazione disponibile nella selezione.</Text> : rows.slice(0, listLimit).map(marker => <Pressable key={marker.publicId} accessibilityRole="button"
@@ -154,7 +211,7 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
               <Text style={s.muted}>{marker.status === 'ACTIVE' ? 'Attiva' : 'Conclusa'} · {new Date(marker.createdAt).toLocaleString()}</Text>
             </Pressable>)}
             {rows.length > listLimit ? button('Mostra altre segnalazioni', () => setListLimit(value => value + 30)) : null}
-          </> : !state.territory ? <>
+          </> : places ? <Text style={s.body}>Luoghi di interesse indicati dalla cartografia.</Text> : !state.territory ? <>
             <Text style={s.body}>{state.territoryStatus === 'LOADING' ? 'Caricamento territori autorizzati…' : state.territoryStatus === 'EMPTY' ? 'Nessun territorio disponibile qui. Sposta la mappa e cerca di nuovo.' : 'Sposta la mappa e cerca, poi scegli un territorio.'}</Text>
             {state.territories.map(territory => <Pressable key={territory.territoryId} accessibilityRole="button" onPress={() => { void runtime.chooseTerritory(territory.territoryId); }} style={s.card}>
               <Text style={s.body}>{territory.label}</Text><Text style={s.muted}>{territory.geometrySource} · {territory.geometryLicense}</Text>
@@ -169,19 +226,22 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
   </KeyboardAvoidingView></SafeAreaView>;
 }
 const categoryIcons = { shield: 'shield-checkmark-outline', road: 'car-outline', lightbulb: 'bulb-outline', leaf: 'leaf-outline', information: 'information-circle-outline' } as const;
-const s = StyleSheet.create({ root: { flex: 1, backgroundColor: '#061629' }, stage: { flex: 1, overflow: 'hidden' }, flex: { flex: 1, minWidth: 0 },
-  header: { position: 'absolute', top: 8, left: 12, right: 12, padding: 12, borderRadius: 24, backgroundColor: '#09243DF5', borderWidth: 1, borderColor: '#397F94' }, headerWide: { right: 440 },
-  headerContent: { gap: 10 }, eyebrow: { color: '#A9DCEB', fontSize: 9, fontWeight: '700', letterSpacing: 1.4, marginBottom: 4 },
+const s = StyleSheet.create({
+  miniInput: { minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: '#4C8696', padding: 10, color: '#E2ECF6' }, root: { flex: 1, backgroundColor: '#08182C' }, stage: { flex: 1, overflow: 'hidden' }, flex: { flex: 1, minWidth: 0 },
+  header: { position: 'absolute', top: 8, left: 12, right: 12, padding: 12, borderRadius: 24, backgroundColor: '#10263BF5', borderWidth: 1, borderColor: '#397F94' }, headerWide: { right: 440 },
+  headerContent: { gap: 10 },
+  segmentSelected: { backgroundColor: '#65E6D0', borderColor: '#65E6D0' },
+  segmentSelectedText: { color: '#08182C', fontWeight: '800' },
   brand: { color: '#F4FAFF', fontSize: 20, fontWeight: '800' }, brandAccent: { color: '#79E4F5' }, territory: { color: '#BBD4E5', fontSize: 13, lineHeight: 20, marginTop: 3 },
   secondaryButton: { minHeight: 46, flexDirection: 'row', gap: 6, alignItems: 'center', paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: '#46748C', backgroundColor: '#0B2D44' },
-  reportButton: { minHeight: 46, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#79E4F5' }, reportText: { color: '#062337', fontSize: 14, fontWeight: '800' },
-  handle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#79E4F5', alignSelf: 'center', marginBottom: 12 },
+  reportButton: { minHeight: 46, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderRadius: 14, backgroundColor: '#65E6D0' }, reportText: { color: '#062337', fontSize: 14, fontWeight: '800' },
+  handle: { width: 42, height: 4, borderRadius: 2, backgroundColor: '#65E6D0', alignSelf: 'center', marginBottom: 12 },
   row: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }, wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   title: { color: '#F4FAFF', fontSize: 20, fontWeight: '800', lineHeight: 27 }, body: { color: '#E2ECF6', fontSize: 15, lineHeight: 23 }, muted: { color: '#BBD4E5', fontSize: 12, lineHeight: 19 },
   button: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 14, backgroundColor: '#BDE9FF' },
   buttonText: { color: '#061B36', fontSize: 13, fontWeight: '700' }, disabled: { opacity: 0.5 }, chips: { gap: 7 },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, padding: 10, borderWidth: 1, borderColor: '#46748C', borderRadius: 16, justifyContent: 'center', backgroundColor: '#0C2D44' }, selected: { borderColor: '#A7F2FC', borderWidth: 2, backgroundColor: '#17435B' },
-  panel: { position: 'absolute', padding: 16, borderRadius: 24, backgroundColor: '#09243DF7', borderWidth: 1, borderColor: '#397F94' }, panelMobile: { left: 10, right: 10, bottom: 8 }, panelWide: { right: 20, bottom: 20, width: 400 },
+  panel: { position: 'absolute', padding: 16, borderRadius: 24, backgroundColor: '#10263BF7', borderWidth: 1, borderColor: '#397F94' }, panelMobile: { left: 10, right: 10, bottom: 8 }, panelWide: { right: 20, bottom: 20, width: 400 },
   content: { gap: 12, paddingTop: 10, paddingBottom: 20 }, warning: { color: '#FFE2A3', fontSize: 14, lineHeight: 21 },
   card: { padding: 16, gap: 8, borderRadius: 18, borderWidth: 1, borderColor: '#28516B', backgroundColor: '#0D2D45', minHeight: 64 },
   input: { minHeight: 90, maxHeight: 180, textAlignVertical: 'top', padding: 10, borderRadius: 12, borderWidth: 1, borderColor: '#638AAA', color: '#F4F8FD', fontSize: 16 },

@@ -60,7 +60,7 @@ async function offFirstTap(changeAccount = false) {
   assert.match(contacts,/<QRCode value=\{trustedContactUrl\(publicCode\)\}/);
   assert.doesNotMatch(contacts,/trustedContactUrl\(publicCode\) \|\| publicCode/);
   assert.ok(contacts.indexOf('const valid = parseTrustedContactToken(token)') > contacts.indexOf("setLinkCode('')"), 'deep-link fill follows account reset');
-  assert.match(read('screens/NeighborhoodNetworkScreen.tsx'),/isAdmin \? <PrimaryButton[^\n]*INVITA UN VICINO[^\n]*setActiveTab\('invites'\)/);
+  assert.match(read('screens/NeighborhoodNetworkScreen.tsx'),/isAdmin \? <PrimaryButton[^\n]*INVITA ENTRO 500 M[^\n]*onPress=\{inviteNearby\}/);
   assert.match(read('app/(tabs)/index.tsx'),/router.push\('\/destination-address' as Href\)\}>\s*<Text[^>]*>INSERISCI INDIRIZZO/);
   console.log('PASS SMS authorization granted/denied/permanent, existing consent CTA contract, 20 OFF teardown cycles, invite role gate, visible address CTA, QR payload');
 })().catch(error=>{console.error(error);process.exitCode=1;});

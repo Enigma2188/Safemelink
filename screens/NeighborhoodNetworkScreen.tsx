@@ -3,6 +3,7 @@ import { type Href, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -66,6 +67,7 @@ export function NeighborhoodNetworkScreen() {
   const messageDraft = selectedDiscussionId ? drafts[selectedDiscussionId] ?? '' : '';
   const selectedRef = useRef<string | null>(null);
   const messageRequest = useRef(0);
+  const [presenceNeedsRetry, setPresenceNeedsRetry] = useState(false);
   const [activeTab, setActiveTab] = useState<'chat' | 'members' | 'invites'>('chat');
 
   const [messagesStatus, setMessagesStatus] = useState<'loading' | 'ready' | 'error'>('ready');
@@ -161,6 +163,7 @@ export function NeighborhoodNetworkScreen() {
     setComposerOpen(false);
     setThreadFilter('all');
     setActiveTab('chat');
+    setPresenceNeedsRetry(false);
     presenceRefreshRef.current = null;
     return () => {
       mountedRef.current = false;
@@ -178,12 +181,49 @@ export function NeighborhoodNetworkScreen() {
   useEffect(() => {
     if (!userId || !data.discoveryOptIn || loading || presenceRefreshRef.current === userId) return;
     presenceRefreshRef.current = userId;
-    void NeighborhoodNetworkService.refreshDiscoveryPresence(userId).catch(() => {
-      if (mountedRef.current && accountRef.current === userId) {
+    const generation = sessionGenerationRef.current;
+    const validPresence = () => mountedRef.current && accountRef.current === userId && sessionGenerationRef.current === generation;
+    void NeighborhoodNetworkService.refreshDiscoveryPresence(userId).then(() => {
+      if (validPresence()) setPresenceNeedsRetry(false);
+    }).catch(() => {
+      if (validPresence()) {
+        setPresenceNeedsRetry(true);
         setMessage('Disponibilità attiva, ma posizione non aggiornata. Riapri la schermata e riprova.');
       }
     });
   }, [data.discoveryOptIn, loading, userId]);
+
+  // Refresh only the inbox while this screen is visible. A reply started before
+  // a manual reload, account change or invitation action cannot overwrite it.
+  useFocusEffect(useCallback(() => {
+    if (!userId) return;
+    let active = true;
+    let pending = false;
+    const refresh = async () => {
+      if (!active || pending || AppState.currentState !== 'active' || actionRef.current !== null ||
+          dataOwner.current !== userId) return;
+      const request = requestRef.current;
+      const action = actionSequenceRef.current;
+      const generation = sessionGenerationRef.current;
+      pending = true;
+      try {
+        const invitations = await NeighborhoodNetworkService.listInvitations();
+        if (active && mountedRef.current && accountRef.current === userId && requestRef.current === request &&
+            actionSequenceRef.current === action && sessionGenerationRef.current === generation) {
+          setData(previous => ({ ...previous, invitations }));
+        }
+      } catch {
+        // Keep the last known inbox. Manual refresh can surface connectivity errors.
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = setInterval(() => void refresh(), 15000);
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') void refresh();
+    });
+    return () => { active = false; clearInterval(timer); subscription.remove(); };
+  }, [userId]));
 
   const runAction = useCallback(async <T,>(
     operation: () => Promise<T>,
@@ -270,20 +310,21 @@ export function NeighborhoodNetworkScreen() {
         }
       },
       enabled ? 'Disponibilità agli inviti attivata.' : 'Disponibilità agli inviti disattivata.',
+      () => setPresenceNeedsRetry(false),
     );
   };
 
   const updatePresence = () => {
     if (!userId || !data.discoveryOptIn) return;
     void runAction(() => NeighborhoodNetworkService.refreshDiscoveryPresence(userId),
-      'Posizione aggiornata. Ora chiedi al tuo amico di avviare la ricerca e poi premi Aggiorna per leggere gli inviti.');
+      'Posizione aggiornata per ricevere inviti dai vicini.', () => setPresenceNeedsRetry(false));
   };
 
   const inviteNearby = () => {
     if (!userId || !data.network) return;
     void runAction(
       () => NeighborhoodNetworkService.inviteNearby(userId, data.network!.network_id),
-      'Ricerca completata. Non mostriamo nomi né conteggi. Chiedi al tuo amico di premere Aggiorna. Se non vede l’invito, usa il codice NQ- senza attendere la prossima ricerca.',
+      'Richiesta elaborata. I vicini idonei che accettano inviti li vedranno in Inviti ricevuti. Per invitare una persona specifica, usa il codice NQ-.',
     );
   };
 
@@ -411,26 +452,7 @@ export function NeighborhoodNetworkScreen() {
             </View>
           ) : null}
 
-          {userId && !loading && (!data.network || activeTab === 'invites') ? (
-            <Section title="Inviti da reti vicine">
-              <Text style={styles.body}>
-                Se scegli di renderti disponibile, potrai ricevere inviti da Reti di quartiere vicine. La posizione è approssimata e privata. Si aggiorna qui quando apri la schermata o premi Aggiorna posizione.
-              </Text>
-              <View style={styles.preferenceRow}>
-                <Text style={styles.itemTitle}>Disponibile agli inviti</Text>
-                <Switch
-                  accessibilityLabel="Disponibile agli inviti da reti vicine"
-                  disabled={busy}
-                  onValueChange={toggleDiscovery}
-                  value={data.discoveryOptIn}
-                />
-              </View>
-              {data.discoveryOptIn && <PrimaryButton disabled={busy} label="AGGIORNA POSIZIONE PER GLI INVITI" onPress={updatePresence} />}
-              <Text style={styles.itemMeta}>Puoi disattivare questa scelta in qualsiasi momento.</Text>
-            </Section>
-          ) : null}
-
-          {userId && received.length > 0 && (!data.network || activeTab === 'invites') ? (
+          {userId && received.length > 0 ? (
             <Section title="Inviti ricevuti">
               {received.map((invitation) => (
                 <View key={invitation.invitation_id} style={styles.listItem}>
@@ -469,11 +491,30 @@ export function NeighborhoodNetworkScreen() {
             </Section>
           ) : null}
 
+          {userId && !loading && (!data.network || activeTab === 'invites') ? (
+            <Section title="Inviti da reti vicine">
+              <Text style={styles.body}>
+                Attiva la disponibilità per ricevere inviti dalle reti vicine. La posizione è approssimata, privata e si aggiorna quando apri questa schermata.
+              </Text>
+              <View style={styles.preferenceRow}>
+                <Text style={styles.itemTitle}>Ricevi inviti dai vicini</Text>
+                <Switch
+                  accessibilityLabel="Disponibile agli inviti da reti vicine"
+                  disabled={busy}
+                  onValueChange={toggleDiscovery}
+                  value={data.discoveryOptIn}
+                />
+              </View>
+              {data.discoveryOptIn && presenceNeedsRetry ? <PrimaryButton disabled={busy} label="RIPROVA POSIZIONE" onPress={updatePresence} /> : null}
+              <Text style={styles.itemMeta}>Puoi disattivare questa scelta in qualsiasi momento.</Text>
+            </Section>
+          ) : null}
+
           {userId && !data.network && !loading ? (
             <>
               <Section title="Fatti invitare">
                 <Text style={styles.body}>
-                  Genera il codice NQ- e invialo solo all’amministratore. Non serve il GPS. Dopo il suo invito premi Aggiorna e poi Accetta.
+                  Genera il codice NQ- e invialo solo all’amministratore. Non serve il GPS. L’invito comparirà qui con il pulsante Accetta.
                 </Text>
                 {myInviteToken ? (
                   <View style={styles.tokenCard}>
@@ -527,7 +568,7 @@ export function NeighborhoodNetworkScreen() {
                   <View style={styles.memberInitials}>{data.members.slice(0, 5).map(member => <View accessible accessibilityLabel={`Membro ${member.nickname}`} key={member.membership_id} style={styles.avatar}><Text style={styles.avatarText}>{memberInitials(member.nickname)}</Text></View>)}</View>
                   <Ionicons accessible={false} name="chevron-forward" color="#FFDEAE" size={19} />
                 </Pressable> : <Text style={styles.itemMeta}>Nessun membro caricato. Apri Membri o aggiorna la rete.</Text>}
-                {isAdmin ? <PrimaryButton disabled={busy} icon="person-add-outline" label="INVITA UN VICINO" onPress={() => setActiveTab('invites')} /> : null}
+                {isAdmin ? <PrimaryButton disabled={busy} icon="person-add-outline" label={busy ? "ATTENDI…" : "INVITA ENTRO 500 M"} onPress={inviteNearby} /> : null}
                 <Text style={styles.groupPrivacy}>I membri vedono il tuo nickname. La posizione precisa non viene mostrata.</Text>
               </View>
 
@@ -574,7 +615,7 @@ export function NeighborhoodNetworkScreen() {
 
               {isAdmin && activeTab === 'invites' ? (
                 <Section title="Invita utenti Safe vicini">
-                  <Text style={styles.body}>Vuoi invitare un amico specifico? Usa Invita con codice qui sotto. Per la ricerca vicini chiedigli prima di attivare Disponibile agli inviti e aggiornare la posizione.</Text>
+                  <Text style={styles.body}>Vuoi invitare un amico specifico? Usa Invita con codice qui sotto. Per gli inviti di zona deve aver attivato Disponibile agli inviti.</Text>
                   <Text style={styles.body}>Cerca una volta le persone che hanno scelto di ricevere inviti entro circa 500 metri. Non vedrai nomi, posizioni o il numero di persone trovate.</Text>
                   <PrimaryButton disabled={busy} label={busy ? 'RICERCA IN CORSO…' : 'INVITA UTENTI SAFE VICINI'} onPress={inviteNearby} />
                   <Text style={styles.itemMeta}>Per tutelare la privacy, puoi ripetere la ricerca dopo 30 minuti.</Text>

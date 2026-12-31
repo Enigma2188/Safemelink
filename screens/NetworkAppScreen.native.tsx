@@ -1,9 +1,9 @@
 import Constants from 'expo-constants';
 import { getRandomValues } from 'expo-crypto';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { getSupabaseClient } from '@/backend/supabaseClient';
 import type { NetworkV2RpcClient } from '@/backend/repositories/NetworkV2Repository';
 import { createNetworkV2AppComposition, type NetworkV2AuthClient, type NetworkV2Composition } from '@/services/NetworkV2Composition';
@@ -33,13 +33,18 @@ function getComposition() {
 export function NetworkAppScreen() {
   const router = useRouter(); const [legacy, setLegacy] = useState(false);
   const [composition] = useState(getComposition);
+  const [visible, setVisible] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setVisible(true);
+    return () => setVisible(false);
+  }, []));
   if (!networkV2Enabled(process.env.EXPO_PUBLIC_NETWORK_V2_ENABLED)) return <NetworkScreen />;
   const mapsReady = Platform.OS === 'ios' || Constants.expoConfig?.extra?.androidMapsConfigured === true;
   return <View style={styles.root}>
     <View style={styles.toolbar}><Pressable accessibilityRole="button" onPress={() => setLegacy(v => !v)} style={styles.button}>
       <Text style={styles.text}>{legacy ? 'Apri mappa NETWORK 2.0' : 'NETWORK precedente · accesso e consensi'}</Text>
     </Pressable></View>
-    {legacy ? <NetworkScreen /> : composition ? <NetworkV2Entry composition={composition} configuration={mapsReady ? 'READY' : 'MISSING'}
+    {legacy ? <NetworkScreen /> : composition ? <NetworkV2Entry composition={composition} visible={visible} configuration={mapsReady ? 'READY' : 'MISSING'}
       mapProvider={Platform.OS === 'android' ? 'GOOGLE_ANDROID' : 'PLATFORM_DEFAULT'} onClose={() => router.back()} /> :
       <Text accessibilityRole="alert" style={styles.error}>NETWORK 2.0 non configurato. Usa il NETWORK precedente; nessun dato dimostrativo viene caricato.</Text>}
   </View>;

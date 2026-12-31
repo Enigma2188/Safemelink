@@ -71,7 +71,7 @@ assert.ok(group.text().includes('posizione precisa non viene mostrata'));
 assert.equal(group.button('INVITA UN VICINO'),null,'ordinary member must not acquire admin controls');
 group.find(n => n.props?.accessibilityLabel === 'Apri elenco membri').props.onPress(); group.render(); assert.ok(group.text().includes(member.nickname));
 assert.equal(group.button('RIMUOVI'),null);
-group.button('Inviti').props.onPress(); group.render(); assert.ok(group.text().includes('Disponibile agli inviti'));
+group.button('Inviti').props.onPress(); group.render(); assert.ok(group.text().includes('Ricevi inviti dai vicini'));
 group.button('Discussioni').props.onPress(); group.render(); assert.ok(group.text().includes('NUOVO ARGOMENTO'));
 group.button('NUOVO ARGOMENTO').props.onPress(); group.render();
 const titleInput = () => group.find(n => n.props?.accessibilityLabel === 'Titolo nuova discussione');

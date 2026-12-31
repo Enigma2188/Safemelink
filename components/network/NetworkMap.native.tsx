@@ -99,7 +99,7 @@ function NativeSession({ onRetry, ...props }: NetworkMapProps & { onRetry: () =>
     {NativeMap && Marker ? <MapBoundary onFailure={fail}><NativeMap ref={map} style={StyleSheet.absoluteFill}
       provider={Platform.OS === 'android' && props.provider !== 'PLATFORM_DEFAULT' ? sdk?.PROVIDER_GOOGLE : undefined} initialRegion={{ ...props.camera.region }}
       userInterfaceStyle="dark" mapPadding={padding} showsUserLocation={false} showsMyLocationButton={false}
-      followsUserLocation={false} toolbarEnabled={false} showsTraffic={false} showsIndoors={false} showsPointsOfInterest={false}
+      followsUserLocation={false} toolbarEnabled={false} showsTraffic={false} showsIndoors={false} showsPointsOfInterest={props.showBasePlaces === true}
       rotateEnabled={false} pitchEnabled={false} moveOnMarkerPress={false}
       onPress={event => {
         if (!alive.current || nativeState.current !== 'READY' || !props.eventDraft || current.current.eventDraft !== props.eventDraft || event.nativeEvent.action === 'marker-press') return;
@@ -119,7 +119,7 @@ function NativeSession({ onRetry, ...props }: NetworkMapProps & { onRetry: () =>
         const next = { latitude: region.latitude, longitude: region.longitude, latitudeDelta: region.latitudeDelta, longitudeDelta: region.longitudeDelta };
         setViewport(next); props.onViewportChange?.(next);
       } }}>
-      {clusters.map(cluster => {
+      {!props.showBasePlaces && clusters.map(cluster => {
         const first = cluster.points[0]; const multiple = cluster.points.length > 1;
         const category = NETWORK_CATEGORY_REGISTRY_V2[first.categoryId];
         const label = multiple ? `${cluster.points.length} segnalazioni · ${statusLabels[first.status]}` : `${category.label} · ${statusLabels[first.status]}`;
@@ -141,7 +141,7 @@ function NativeSession({ onRetry, ...props }: NetworkMapProps & { onRetry: () =>
         coordinate={{ ...draftPoint }} pinColor="#79B8FF" stopPropagation
         title="Luogo evento scelto · non pubblicato" /> : null}
     </NativeMap></MapBoundary> : null}
-    {surface === 'LOADING' || dataMessage ? <View pointerEvents="none" style={[styles.notice, { top: padding.top + 8 }]}>
+    {surface === 'LOADING' || (!props.showBasePlaces && dataMessage) ? <View pointerEvents="none" style={[styles.notice, { top: padding.top + 8 }]}>
       <Text accessibilityLiveRegion="polite" style={styles.text}>{surface === 'LOADING' ? 'Caricamento cartografia…' : dataMessage}</Text>
     </View> : null}
     <Pressable accessibilityRole="button" accessibilityLabel="Ricentra mappa sul territorio selezionato"

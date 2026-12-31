@@ -48,6 +48,6 @@ async function scenario(saveHome) {
   assert.match(voice,/voiceCommandIsStop \? deactivateProtection\(\) : activateProtection\(\)/);
   assert.match(voice,/!voiceCommandIsStop && \(isSaving \|\| !settings.passphrase\)/);
   const neighborhood=fs.readFileSync('screens/NeighborhoodNetworkScreen.tsx','utf8');
-  assert.match(neighborhood,/isAdmin \? <PrimaryButton[^\n]*INVITA UN VICINO[^\n]*setActiveTab\('invites'\)/);
+  assert.match(neighborhood,/isAdmin \? <PrimaryButton[^\n]*INVITA ENTRO 500 M[^\n]*onPress=\{inviteNearby\}/);
   console.log('PASS actual address handlers: search, temporary confirmation/back, optional Casa; owner isolation, visible CTA, separate GPS, OFF accessible, admin invite');
 })().catch(error=>{console.error(error);process.exitCode=1;});

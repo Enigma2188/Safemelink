@@ -1,23 +1,24 @@
 import { NetworkMapController, type NetworkMapControllerState } from '@/services/NetworkMapController';
 import { NetworkV2Error, NetworkV2Repository, type NetworkV2Transport, type NetworkV2Territory,
-  type NetworkV2PublishRequest, type NetworkV2Submission, type NetworkV2HistoryZone, type NetworkV2HistoryPage, type NetworkOwnPublication } from '@/backend/repositories/NetworkV2Repository';
+  type NetworkV2PublishRequest, type NetworkV2Submission, type NetworkV2HistoryZone, type NetworkV2HistoryPage, type NetworkOwnPublication, type NetworkRecentHistory } from '@/backend/repositories/NetworkV2Repository';
 import type { NetworkCategoryIdV2 } from '@/services/NetworkCategoryRegistryV2';
-import type { NetworkOperationalDetailV2 } from '@/services/NetworkMapContractV2';
+import { isNetworkEventInfo, parseNetworkEventDate, type NetworkEventDuration, type NetworkOperationalDetailV2 } from '@/services/NetworkMapContractV2';
 import { networkMapRegionForRadius, validNetworkMapRegion } from './NetworkMapModel';
 import type { NetworkMapProps, NetworkMapRegion, NetworkMapSelection } from './NetworkMap.types';
 
 export interface NetworkV2AccessContext { getKey(): string | null; getOwner?(): string | null; subscribe(listener: () => void): () => void }
 type Point = Readonly<{ latitude: number; longitude: number }>;
-export type NetworkV2Draft = Readonly<{ point: Point | null; confirmed: boolean; categoryId: NetworkCategoryIdV2 | null; description: string;
+export type NetworkV2Draft = Readonly<{ point: Point | null; confirmed: boolean; categoryId: NetworkCategoryIdV2 | null; description: string; subject: string; placeLabel: string; eventDate: string; eventTime: string; durationMinutes: NetworkEventDuration;
   state: 'EDITING' | 'SUBMITTING' | 'UNKNOWN' | 'ERROR' | 'RECEIVED'; locked: boolean; receipt: NetworkV2Submission | null; error: string | null }>;
 export type NetworkV2ScreenState = Readonly<{
   authenticated: boolean; territories: readonly NetworkV2Territory[]; territoryStatus: 'IDLE' | 'LOADING' | 'READY' | 'EMPTY' | 'ERROR';
   hasMoreTerritories: boolean; territory: NetworkV2Territory | null; radius: 1000 | 2500 | 5000 | 10000;
   categoryId: NetworkCategoryIdV2 | null; status: 'ACTIVE' | 'RESOLVED'; feed: NetworkMapControllerState;
-  camera: NetworkMapProps['camera']; panel: 'NONE' | 'DETAIL' | 'LIST' | 'DRAFT' | 'HISTORY' | 'OWN'; selectedId: string | null;
+  camera: NetworkMapProps['camera']; panel: 'NONE' | 'DETAIL' | 'LIST' | 'DRAFT' | 'HISTORY' | 'RECENT' | 'OWN'; selectedId: string | null;
   detailStatus: 'IDLE' | 'LOADING' | 'READY' | 'ERROR'; detail: NetworkOperationalDetailV2 | null;
   clusterIds: readonly string[]; draft: NetworkV2Draft | null; notice: string | null;
   history: Readonly<{ phase: 'IDLE' | 'LOADING' | 'READY' | 'ERROR'; zones: readonly NetworkV2HistoryZone[]; zoneId: string | null; page: NetworkV2HistoryPage | null }>;
+  recent: Readonly<{ phase: 'IDLE' | 'LOADING' | 'READY' | 'ERROR'; rows: readonly NetworkRecentHistory[] }>;
   finish: Readonly<{ publicId: string; kind: 'RESOLVED' | 'WITHDRAWN'; state: 'SENDING' | 'UNKNOWN' }> | null;
   own: Readonly<{ phase: 'IDLE' | 'LOADING' | 'READY' | 'ERROR'; rows: readonly NetworkOwnPublication[]; hasMore: boolean }>;
 }>;
@@ -70,7 +71,7 @@ export class NetworkV2ScreenController {
       territory: null, radius: 2500, categoryId: null, status: 'ACTIVE', feed: this.map.getState(),
       camera: { requestId: `reset-${++this.cameraId}`, region: { ...this.initialRegion } }, panel: 'NONE', selectedId: null,
       detailStatus: 'IDLE', detail: null, clusterIds: [], draft: null, notice: null, finish: null,
-      history: { phase: 'IDLE' as const, zones: [], zoneId: null, page: null }, own: { phase: 'IDLE' as const, rows: [], hasMore: false } });
+      recent: { phase: 'IDLE' as const, rows: [] }, history: { phase: 'IDLE' as const, zones: [], zoneId: null, page: null }, own: { phase: 'IDLE' as const, rows: [], hasMore: false } });
   }
   readonly getState = () => this.state;
   readonly subscribe = (listener: () => void) => { if (this.disposed) return () => {}; this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -89,7 +90,7 @@ export class NetworkV2ScreenController {
     this.clearOwn();
     ++this.historyGeneration; this.historyAbort?.abort(); this.historyAbort = null;
     if (this.historyTimer !== null) clearTimeout(this.historyTimer); this.historyTimer = null;
-    this.state = Object.freeze({ ...this.state, history: { phase: 'IDLE' as const, zones: [], zoneId: null, page: null } });
+    this.state = Object.freeze({ ...this.state, recent: { phase: 'IDLE' as const, rows: [] }, history: { phase: 'IDLE' as const, zones: [], zoneId: null, page: null } });
   }
   private reset() {
     this.clearOwn();
@@ -172,11 +173,11 @@ export class NetworkV2ScreenController {
     }
     if (this.state.territory) await this.refresh();
   }
-  async refresh(): Promise<void> {
+  async refresh(updateCamera = true): Promise<void> {
     if (!this.ready() || !this.state.territory) return;
     this.clearHistory();
     this.clearDetail(); this.publish({ detail: null, detailStatus: 'IDLE', selectedId: null, clusterIds: [],
-      camera: { requestId: `refresh-${++this.cameraId}`, region: { ...this.viewport } } });
+      ...(updateCamera ? { camera: { requestId: `refresh-${++this.cameraId}`, region: { ...this.viewport } } } : {}) });
     const context = { authorizationKey: this.key!, query: { territoryId: this.state.territory.territoryId,
       center: { latitude: this.viewport.latitude, longitude: this.viewport.longitude }, radiusMeters: this.state.radius,
       status: this.state.status, categoryId: this.state.categoryId } };
@@ -224,6 +225,7 @@ export class NetworkV2ScreenController {
     if (!this.ready()) return;
     if (this.state.panel === 'OWN') { await this.showOwn(); return; }
     if (this.state.panel === 'HISTORY') { await this.showHistory(); return; }
+    if (this.state.panel === 'RECENT') { await this.showRecentHistory(); return; }
     this.clearDetail(); this.publish({ detail: null, detailStatus: 'IDLE', selectedId: null, clusterIds: [] });
     if (this.state.territory) await this.refresh();
     else if (!this.lockedContext()) await this.discover();
@@ -233,8 +235,12 @@ export class NetworkV2ScreenController {
     if (!this.ready() || !this.state.territory || this.state.finish) return;
     if (this.state.draft) { this.publish({ panel: 'DRAFT' }); return; }
     this.clearDetail(); this.clearHistory(); this.attempt = null; this.attemptUncertain = false;
+    const now = new Date(Date.now());
+    const pad = (value: number) => String(value).padStart(2, '0');
     this.publish({ panel: 'DRAFT', detail: null, detailStatus: 'IDLE', selectedId: null, notice: null,
-      draft: { point: null, confirmed: false, categoryId: this.state.categoryId, description: '', state: 'EDITING', locked: false, receipt: null, error: null } });
+      draft: { point: null, confirmed: false, categoryId: this.state.categoryId, description: '', subject: '', placeLabel: '', durationMinutes: 180,
+        eventDate: `${pad(now.getDate())}/${pad(now.getMonth()+1)}/${now.getFullYear()}`,
+        eventTime: `${pad(now.getHours())}:${pad(now.getMinutes())}`, state: 'EDITING', locked: false, receipt: null, error: null } });
   }
   chooseEventPoint(point: Point) {
     const draft = this.state.draft;
@@ -242,7 +248,7 @@ export class NetworkV2ScreenController {
     this.publish({ draft: { ...draft, point: Object.freeze({ latitude: point.latitude, longitude: point.longitude }), confirmed: false } });
   }
   confirmEventPoint() { const draft = this.state.draft; if (this.ready() && draft?.point && !draft.locked) this.publish({ draft: { ...draft, confirmed: true } }); }
-  editDraft(patch: Partial<Pick<NetworkV2Draft, 'categoryId' | 'description'>>) {
+  editDraft(patch: Partial<Pick<NetworkV2Draft, 'categoryId' | 'description' | 'subject' | 'placeLabel' | 'eventDate' | 'eventTime' | 'durationMinutes'>>) {
     const draft = this.state.draft; if (this.ready() && draft && !draft.locked) this.publish({ draft: { ...draft, ...patch } });
   }
   cancelDraft() {
@@ -254,11 +260,21 @@ export class NetworkV2ScreenController {
     const draft = this.state.draft;
     if (!this.attempt) {
       if (!draft.point || !draft.confirmed || !draft.categoryId || draft.description.trim().length < 10 || draft.description.trim().length > 500) return;
+      const eventInfo = {
+        subject: draft.subject.trim(), placeLabel: draft.placeLabel.trim(),
+        occurredAt: parseNetworkEventDate(draft.eventDate, draft.eventTime),
+        durationMinutes: draft.durationMinutes,
+      };
+      if (!isNetworkEventInfo(eventInfo) || Date.parse(eventInfo.occurredAt) > Date.now() ||
+          Date.parse(eventInfo.occurredAt) + eventInfo.durationMinutes * 60000 <= Date.now()) {
+        this.publish({ draft: { ...draft, error: 'Controlla oggetto, luogo e ora del fatto. La durata deve lasciare la segnalazione ancora attiva.' } });
+        return;
+      }
       let operationId: string;
       try { operationId = this.createOperationId(); } catch { this.publish({ notice: 'Generazione sicura dell’operazione non disponibile.' }); return; }
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId)) { this.publish({ notice: 'Identificativo operazione non valido: invio bloccato.' }); return; }
       this.attempt = Object.freeze({ operationId, territoryId: this.state.territory.territoryId, eventPoint: draft.point,
-        selection: 'EXPLICIT_EVENT_POINT', categoryId: draft.categoryId, description: draft.description.trim() });
+        selection: 'EXPLICIT_EVENT_POINT', categoryId: draft.categoryId, description: draft.description.trim(), eventInfo: Object.freeze(eventInfo) });
     }
     const epoch = this.epoch, request = this.attempt, abort = new AbortController(); this.writeAbort = abort;
     this.publish({ draft: { ...draft, state: 'SUBMITTING', locked: true, error: null } });
@@ -273,6 +289,35 @@ export class NetworkV2ScreenController {
         this.publish({ draft: { ...this.state.draft, state: this.attemptUncertain ? 'UNKNOWN' : 'ERROR', error: networkV2ErrorText(error) } });
       }
     } finally { if (this.writeAbort === abort) this.writeAbort = null; }
+  }
+  async refreshVisibleMap(): Promise<void> {
+    if (!this.ready() || !this.state.territory || this.state.panel !== 'NONE' || this.state.feed.status === 'LOADING') return;
+    await this.refresh(false);
+  }
+  async showRecentHistory(): Promise<void> {
+    if (!this.ready() || !this.state.territory || this.lockedContext()) return;
+    this.clearDetail(); this.clearHistory();
+    const epoch = this.epoch, generation = this.historyGeneration, abort = new AbortController();
+    this.historyAbort = abort;
+    const query = { territoryId: this.state.territory.territoryId, center: this.viewport, radiusMeters: this.state.radius };
+    this.publish({ panel: 'RECENT', detail: null, detailStatus: 'IDLE', selectedId: null,
+      notice: null, recent: { phase: 'LOADING', rows: [] } });
+    try {
+      const rows = await this.repository.loadRecentHistory(query, abort.signal);
+      if (!this.current(epoch) || generation !== this.historyGeneration) return;
+      this.publish({ recent: { phase: 'READY', rows } });
+      const trimExpired = () => {
+        if (!this.current(epoch) || generation !== this.historyGeneration) return;
+        const remaining = this.state.recent.rows.filter(row => Date.parse(row.validUntil) > Date.now());
+        if (remaining.length !== this.state.recent.rows.length) this.publish({ recent: { phase: 'READY', rows: remaining } });
+        const next = Math.min(...remaining.map(row => Date.parse(row.validUntil)));
+        if (Number.isFinite(next)) this.historyTimer = setTimeout(trimExpired, Math.max(1, next - Date.now() + 1));
+      };
+      trimExpired();
+    } catch (error) {
+      if (this.current(epoch) && generation === this.historyGeneration) this.publish({
+        recent: { phase: 'ERROR', rows: [] }, notice: networkV2ErrorText(error) });
+    }
   }
   async showHistory(): Promise<void> {
     if (!this.ready() || !this.state.territory || this.lockedContext()) return;

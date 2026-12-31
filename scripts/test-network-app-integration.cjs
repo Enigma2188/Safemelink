@@ -18,25 +18,61 @@ test('release switch is explicit default OFF and secure IDs have no weak fallbac
 });
 test('native route creates no SDK/composition with gate OFF and retains one owner across navigation',()=>{
   const context=vm.createContext({process:{env:{}}});const gate=loader(context,'services/NetworkV2AppGate.ts');
-  let sdkCalls=0,created=0,mode=false,configured=false;const client={};const owner={runtime:{},social:{}};
+  let sdkCalls=0,created=0,configured=false;const client={};const owner={runtime:{},social:{}};
+  let slots=[],cursor=0,focused=false,focusEffect=null,activeEffect=null,cleanup=null;
+  const react={
+    useState(initial){
+      const index=cursor++;
+      if(!(index in slots))slots[index]=typeof initial==='function'?initial():initial;
+      return[slots[index],value=>{slots[index]=typeof value==='function'?value(slots[index]):value;}];
+    },
+    useCallback(callback,deps){
+      const index=cursor++,previous=slots[index];
+      if(!previous||deps.length!==previous.deps.length||deps.some((value,i)=>!Object.is(value,previous.deps[i])))
+        slots[index]={callback,deps:[...deps]};
+      return slots[index].callback;
+    },
+  };
   const element=(type,props)=>({type,props:props||{}});const flat=x=>!x||typeof x!=='object'?[]:Array.isArray(x)?x.flatMap(flat):[x,...flat(x.props?.children)];
   const module=loader(context,'screens/NetworkAppScreen.native.tsx',{
-    react:{useState:init=>typeof init==='function'?[init(),()=>{}]:[mode,()=>{mode=!mode;}]},'react/jsx-runtime':{jsx:element,jsxs:element},
+    react,'react/jsx-runtime':{jsx:element,jsxs:element},
     'react-native':{Platform:{OS:'android'},Pressable:'Pressable',Text:'Text',View:'View',StyleSheet:{create:x=>x}},
     'expo-crypto':{getRandomValues:bytes=>require('node:crypto').webcrypto.getRandomValues(bytes)},
-    'expo-router':{useRouter:()=>({back(){}})},'expo-constants':{default:{get expoConfig(){return{extra:{androidMapsConfigured:configured}};}}},
+    'expo-router':{useRouter:()=>({back(){}}),useFocusEffect:effect=>{focusEffect=effect;}},'expo-constants':{default:{get expoConfig(){return{extra:{androidMapsConfigured:configured}};}}},
     '@react-native-async-storage/async-storage':{default:{}},
     '@/backend/supabaseClient':{getSupabaseClient(){sdkCalls++;return client;}},
     '@/services/NetworkV2Composition':{createNetworkV2AppComposition(options){created++;assert.equal(options.client,client);assert.equal(options.enabled,true);assert.equal(options.initialRegion.latitudeDelta,120);assert.match(options.createOperationId(),/^[0-9a-f-]{36}$/);return owner;}},
     '@/services/NetworkV2AppGate':gate,'./NetworkScreen':{NetworkScreen:'Legacy'},'./NetworkV2Entry.native':{NetworkV2Entry:'RealV2'}
   });
-  assert.equal(module.NetworkAppScreen().type,'Legacy');assert.equal(sdkCalls,0);assert.equal(created,0);
-  context.process.env.EXPO_PUBLIC_NETWORK_V2_ENABLED='true';let tree=module.NetworkAppScreen();let view=flat(tree).find(x=>x.type==='RealV2');
-  assert.equal(view.props.composition,owner);assert.equal(view.props.configuration,'MISSING');
-  configured=true;view=flat(module.NetworkAppScreen()).find(x=>x.type==='RealV2');assert.equal(view.props.configuration,'READY');
+  const renderOnce=()=>{cursor=0;return module.NetworkAppScreen();};
+  const render=()=>{
+    let tree=renderOnce();
+    if(focused&&focusEffect!==activeEffect){
+      if(cleanup)cleanup();
+      activeEffect=focusEffect;cleanup=focusEffect();tree=renderOnce();
+    }
+    return tree;
+  };
+  const focus=()=>{focused=true;return render();};
+  const blur=()=>{focused=false;if(cleanup)cleanup();cleanup=null;activeEffect=null;return render();};
+  const mount=()=>{slots=[];cursor=0;focused=false;focusEffect=null;activeEffect=null;cleanup=null;return render();};
+  const v2=tree=>flat(tree).find(x=>x.type==='RealV2');
+  assert.equal(mount().type,'Legacy');assert.equal(focus().type,'Legacy');assert.equal(blur().type,'Legacy');
+  assert.equal(sdkCalls,0);assert.equal(created,0,'Focus must not bypass the OFF gate');
+  context.process.env.EXPO_PUBLIC_NETWORK_V2_ENABLED='true';let tree=mount();let view=v2(tree);
+  assert.equal(view.props.composition,owner);assert.equal(view.props.configuration,'MISSING');assert.equal(view.props.visible,false);
+  tree=focus();assert.equal(v2(tree).props.visible,true);assert.ok(!flat(tree).some(x=>x.type==='Legacy'),'Focus must not toggle legacy');
+  tree=blur();assert.equal(v2(tree).props.visible,false);assert.ok(!flat(tree).some(x=>x.type==='Legacy'));
+  tree=focus();assert.equal(v2(tree).props.visible,true);
+  configured=true;view=v2(render());assert.equal(view.props.configuration,'READY');
   assert.equal(created,1);assert.equal(sdkCalls,1);
-  flat(tree).find(x=>x.type==='Pressable').props.onPress();assert.ok(flat(module.NetworkAppScreen()).some(x=>x.type==='Legacy'));
-  assert.equal(created,1);
+  flat(tree).find(x=>x.type==='Pressable').props.onPress();tree=render();assert.ok(flat(tree).some(x=>x.type==='Legacy'));assert.equal(v2(tree),undefined);
+  tree=blur();assert.ok(flat(tree).some(x=>x.type==='Legacy'),'Blur must not toggle legacy');
+  flat(tree).find(x=>x.type==='Pressable').props.onPress();tree=render();assert.equal(v2(tree).props.visible,false);
+  tree=focus();assert.equal(v2(tree).props.visible,true);
+  blur();tree=mount();assert.equal(v2(tree).props.composition,owner);assert.equal(v2(tree).props.visible,false);
+  assert.equal(v2(focus()).props.visible,true);blur();
+  assert.equal(created,1);assert.equal(sdkCalls,1,'Navigation must reuse the app composition');
 });
 test('platform route preserves Web legacy and has no demo/emergency dependency or automatic feature activation',()=>{
   const read=p=>fs.readFileSync(path.join(root,p),'utf8');

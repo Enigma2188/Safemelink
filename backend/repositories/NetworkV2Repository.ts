@@ -1,4 +1,4 @@
-import { isNetworkMarkerV2, isNetworkOperationalDetailV2, type NetworkOperationalDetailV2, type NetworkOperationalMarkerV2 } from '@/services/NetworkMapContractV2';
+import { isNetworkEventInfo, type NetworkEventInfo, isNetworkMarkerV2, isNetworkOperationalDetailV2, type NetworkOperationalDetailV2, type NetworkOperationalMarkerV2 } from '@/services/NetworkMapContractV2';
 import { isNetworkCategoryIdV2, type NetworkCategoryIdV2 } from '@/services/NetworkCategoryRegistryV2';
 import { NetworkMapSourceError, type NetworkMapMarkerSource, type NetworkMapQuery } from '@/services/NetworkMapController';
 import type { NetworkSocialV2RpcArgs } from '@/services/NetworkSocialContractV2';
@@ -6,7 +6,8 @@ import type { NetworkSocialV2RpcArgs } from '@/services/NetworkSocialContractV2'
 export type NetworkV2RpcArgs = NetworkSocialV2RpcArgs & {
   list_network_event_markers_v2: { target_territory: string; center_latitude: number; center_longitude: number; radius_meters: number; target_status: 'ACTIVE' | 'RESOLVED'; target_category: NetworkCategoryIdV2 | null };
   get_network_event_detail_v2: { target_public_id: string };
-  create_network_event_v2: { target_operation: string; target_territory: string; event_latitude: number; event_longitude: number; location_selection: 'EXPLICIT_EVENT_POINT'; target_category: NetworkCategoryIdV2; target_description: string };
+  create_network_event_v2: { target_operation: string; target_territory: string; event_latitude: number; event_longitude: number; location_selection: 'EXPLICIT_EVENT_POINT'; target_category: NetworkCategoryIdV2; target_description: string; target_subject?: string; target_place_label?: string; target_occurred_at?: string; target_duration_minutes?: number };
+  list_network_recent_history_v2: { target_territory: string; center_latitude: number; center_longitude: number; radius_meters: number };
   finish_my_network_event_v2: { target_public_id: string; finish_kind: 'RESOLVED' | 'WITHDRAWN' };
   list_network_event_territories_v2: { center_latitude: number; center_longitude: number; radius_meters: number; page_size: number; after_code: string | null; after_id: string | null };
   list_network_map_cells_v2: { target_territory: string; radius_meters: number; viewer_latitude: number; viewer_longitude: number; target_level: string };
@@ -37,7 +38,13 @@ export class NetworkV2Error extends NetworkMapSourceError {
 }
 export type NetworkV2Submission = Readonly<{ publicId: string; status: 'ACTIVE' | 'RESOLVED'; publicationState: 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN'; replayed: boolean }>;
 export type NetworkV2PublishRequest = Readonly<{ operationId: string; territoryId: string; eventPoint: Readonly<{ latitude: number; longitude: number }>;
-  selection: 'EXPLICIT_EVENT_POINT'; categoryId: NetworkCategoryIdV2; description: string }>;
+  selection: 'EXPLICIT_EVENT_POINT'; categoryId: NetworkCategoryIdV2; description: string; eventInfo?: NetworkEventInfo }>;
+export type NetworkRecentHistory = Readonly<{
+  publicId: string; categoryId: NetworkCategoryIdV2; description: string; authorNickname: string;
+  state: 'RESOLVED' | 'EXPIRED'; occurredAt: string; hasOccurrenceTime: boolean;
+  subject: string | null; placeLabel: string | null; validUntil: string;
+  comments: readonly Readonly<{publicId: string; nickname: string; body: string}>[];
+}>;
 export type NetworkV2Territory = Readonly<{ territoryId: string; code: string; label: string; publicCenter: Readonly<{ latitude: number; longitude: number }>;
   locationPolicyVersion: string; geometrySource: string; geometryLicense: string; geometryVersion: string }>;
 export type NetworkV2TerritoryQuery = Readonly<{ center: Readonly<{ latitude: number; longitude: number }>; radiusMeters: 1000 | 2500 | 5000 | 10000;
@@ -160,6 +167,7 @@ export class NetworkV2Repository implements NetworkMapMarkerSource {
     const detail = await this.request('get_network_event_detail_v2', { target_public_id: publicId }, signal, data => {
       if (!isNetworkOperationalDetailV2(data) || data.marker.publicId !== publicId || Date.parse(data.marker.validUntil) <= Date.now()) throw invalid();
       return Object.freeze({ marker: copyMarker(data.marker), description: data.description, authorNickname: data.authorNickname,
+        ...(data.eventInfo ? { eventInfo: Object.freeze({ ...data.eventInfo }), isMine: data.isMine } : {}),
         confirmations: Object.freeze({ confirmedCount: data.confirmations.confirmedCount, noLongerPresentCount: data.confirmations.noLongerPresentCount, myConfirmation: data.confirmations.myConfirmation }),
         updates: Object.freeze(data.updates.map(update => Object.freeze({ publicId: update.publicId, authorRole: update.authorRole, body: update.body, createdAt: update.createdAt }))) });
     }, 'detail');
@@ -175,13 +183,48 @@ export class NetworkV2Repository implements NetworkMapMarkerSource {
   async publish(request: NetworkV2PublishRequest, signal: AbortSignal): Promise<NetworkV2Submission> {
     if (!uuid(request.operationId) || !uuid(request.territoryId) || !point(request.eventPoint) || request.selection !== 'EXPLICIT_EVENT_POINT' ||
       !isNetworkCategoryIdV2(request.categoryId) || typeof request.description !== 'string' || request.description.trim().length < 10 || request.description.trim().length > 500) throw new NetworkV2Error('INVALID_REQUEST');
+    const info = request.eventInfo;
+    if (info !== undefined && !isNetworkEventInfo(info)) throw new NetworkV2Error('INVALID_REQUEST');
     return this.request('create_network_event_v2', { target_operation: request.operationId, target_territory: request.territoryId,
       event_latitude: request.eventPoint.latitude, event_longitude: request.eventPoint.longitude, location_selection: request.selection,
-      target_category: request.categoryId, target_description: request.description.trim() }, signal, data => {
+      target_category: request.categoryId, target_description: request.description.trim(),
+      ...(info ? { target_subject: info.subject, target_place_label: info.placeLabel,
+        target_occurred_at: info.occurredAt, target_duration_minutes: info.durationMinutes } : {}) }, signal, data => {
       if (!exact(data, ['publicId','status','publicationState','replayed']) || !uuid(data.publicId) ||
         !['ACTIVE','RESOLVED'].includes(data.status as string) || !['PENDING','APPROVED','REJECTED','WITHDRAWN'].includes(data.publicationState as string) || typeof data.replayed !== 'boolean') throw invalid();
       return Object.freeze({ publicId: data.publicId, status: data.status as NetworkV2Submission['status'], publicationState: data.publicationState as NetworkV2Submission['publicationState'], replayed: data.replayed });
     }, undefined, true);
+  }
+  async loadRecentHistory(query: Pick<NetworkMapQuery, 'territoryId' | 'center' | 'radiusMeters'>, signal: AbortSignal): Promise<readonly NetworkRecentHistory[]> {
+    if (!uuid(query.territoryId) || !point(query.center) || !radii.includes(query.radiusMeters)) throw new NetworkV2Error('INVALID_REQUEST');
+    return this.request('list_network_recent_history_v2', { target_territory: query.territoryId,
+      center_latitude: query.center.latitude, center_longitude: query.center.longitude, radius_meters: query.radiusMeters }, signal, data => {
+      if (!Array.isArray(data) || data.length > 50) throw invalid();
+      const ids = new Set<string>();
+      const entries: NetworkRecentHistory[] = [];
+      for (const row of data) {
+        if (!exact(row, ['publicId','categoryId','description','authorNickname','state','occurredAt','hasOccurrenceTime','subject','placeLabel','validUntil','comments']) ||
+            !uuid(row.publicId) || ids.has(row.publicId) || !isNetworkCategoryIdV2(row.categoryId) ||
+            !text(row.description) || row.description.length > 500 || !text(row.authorNickname) || row.authorNickname.length > 40 ||
+            (row.state !== 'RESOLVED' && row.state !== 'EXPIRED') || !timestamp(row.occurredAt) || !timestamp(row.validUntil) ||
+            typeof row.hasOccurrenceTime !== 'boolean' || (row.hasOccurrenceTime
+              ? (!text(row.subject) || row.subject.length > 80 || !text(row.placeLabel) || row.placeLabel.length > 120)
+              : (row.subject !== null || row.placeLabel !== null)) ||
+            !Array.isArray(row.comments) || row.comments.length > 20) throw invalid();
+        ids.add(row.publicId);
+        const comments = row.comments.map(comment => {
+          if (!exact(comment, ['publicId', 'nickname', 'body']) || !uuid(comment.publicId) ||
+              !text(comment.nickname) || comment.nickname.length > 40 || !text(comment.body) || comment.body.length > 300) throw invalid();
+          return Object.freeze({ publicId: comment.publicId, nickname: comment.nickname, body: comment.body });
+        });
+        if (Date.parse(row.validUntil) > Date.now()) entries.push(Object.freeze({ publicId: row.publicId,
+          categoryId: row.categoryId, description: row.description, authorNickname: row.authorNickname,
+          state: row.state, occurredAt: row.occurredAt, hasOccurrenceTime: row.hasOccurrenceTime,
+          subject: typeof row.subject === 'string' ? row.subject : null, placeLabel: typeof row.placeLabel === 'string' ? row.placeLabel : null,
+          validUntil: row.validUntil, comments: Object.freeze(comments) }));
+      }
+      return Object.freeze(entries);
+    }, 'recent-history');
   }
   async finish(publicId: string, kind: 'RESOLVED' | 'WITHDRAWN', signal: AbortSignal): Promise<void> {
     if (!uuid(publicId) || !['RESOLVED','WITHDRAWN'].includes(kind)) throw new NetworkV2Error('INVALID_REQUEST');

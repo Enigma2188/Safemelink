@@ -4,6 +4,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 
 function fixture() {
+  let readFails = false;
   let running = false, starts = 0, stops = 0, saves = 0, blocked = false, sos = false;
   let wake, wakePending = false, nativeRelease, current = true;
   let deferStart = false, deferRead = false, readRelease, labReserved = false;
@@ -37,7 +38,7 @@ function fixture() {
     '@/services/SOSService': { SOSService: { completeSOS: () => { throw new Error('No SOS may be created by this test'); } } },
     '@/services/VoiceRecognitionCapabilities': { getVoiceRecognitionReadiness: async () => 'ready' },
     '@/storage/VoiceProtectionStorage': { VoiceProtectionStorage: {
-      get: async () => { if (deferRead) { deferRead = false; await new Promise(resolve => { readRelease = resolve; }); } return { ...settings }; },
+      get: async () => { if (readFails) throw new Error('test storage interruption'); if (deferRead) { deferRead = false; await new Promise(resolve => { readRelease = resolve; }); } return { ...settings }; },
       save: async () => { saves++; },
     } },
   };
@@ -52,6 +53,7 @@ function fixture() {
     api, flush, restore: () => api.restoreListeningService('A', () => current),
     reserveLab() { labReserved = true; },
     background() { dependencies['react-native'].AppState.currentState = 'background'; },
+    setStorageFailure(value) { readFails = value; signal(); },
     disableVoice() { settings.enabled = false; },
     get starts() { return starts; }, get stops() { return stops; }, get saves() { return saves; },
     get expiry() { return expiry; }, get options() { return options; },
@@ -63,6 +65,21 @@ function fixture() {
   };
 }
 const cases = [
+  ['transient storage failure keeps the current microphone service; OFF still stops it', async () => {
+    const f = fixture();
+    await f.restore();
+    await f.flush();
+    const before = f.stops;
+    f.setStorageFailure(true);
+    await f.flush();
+    assert.equal(f.api.isRunning(), true);
+    assert.equal(f.starts, 1);
+    assert.equal(f.stops, before);
+    f.off();
+    f.setStorageFailure(true);
+    await f.flush();
+    assert.equal(f.api.isRunning(), false);
+  }],
   ['lab reservation blocks pending voice native start, safety-only work remains possible', async () => {
     const f = fixture(); f.reserveLab(); await assert.rejects(f.restore(), /laboratorio/); assert.equal(f.starts, 0);
     const g = fixture(); g.reserveLab(); g.disableVoice(); await g.api.ensureSafetyMonitoring('A'); assert.equal(g.starts, 1);

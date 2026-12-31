@@ -116,10 +116,22 @@ const runVoiceProtectionTask = async (taskData?: VoiceProtectionTaskData) => {
       );
       continue;
     }
+    let settingsUnavailable = false;
     const storedVoiceSettings = taskUserId
-      ? await withSafetyTimeout(VoiceProtectionStorage.get(taskUserId), 'voice_settings').catch(() => null)
+      ? await withSafetyTimeout(VoiceProtectionStorage.get(taskUserId), 'voice_settings').catch(() => {
+        settingsUnavailable = true;
+        return null;
+      })
       : null;
-    const voiceStillEnabled = (taskData?.voiceRequested === true && Date.now() < voiceStartupUntil) || (
+    // Storage failure is not an OFF instruction. Keep the existing service and
+    // retry quickly, without starting a microphone or extending its expiry.
+    if (settingsUnavailable && taskUserId && taskData?.voiceRequested &&
+        !VoiceProtectionRuntime.isRecognitionStopped(taskUserId) &&
+        (!taskData.expiresAt || Date.now() < Date.parse(taskData.expiresAt))) {
+      await VoiceProtectionRuntime.waitForBackgroundWake(Math.min(5000, safetyExpiration.waitMs));
+      continue;
+    }
+    const voiceStillEnabled = (!settingsUnavailable && taskData?.voiceRequested === true && Date.now() < voiceStartupUntil) || (
       storedVoiceSettings?.enabled === true &&
       (storedVoiceSettings.expiresAt === null ||
         Date.parse(storedVoiceSettings.expiresAt) > Date.now()));

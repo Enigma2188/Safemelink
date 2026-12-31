@@ -28,7 +28,7 @@ export function NetworkSocialPanel({ controller, detail }: { controller: Network
     {snapshot ? <>
       <Text style={s.text}>{snapshot.confirmedCount} conferme · {snapshot.noLongerPresentCount} non più presenti</Text>
       <Text style={s.muted}>La tua indicazione: {snapshot.myVote === 'CONFIRMED' ? 'Confermato' : snapshot.myVote === 'NO_LONGER_PRESENT' ? 'Non più presente' : 'Nessuna'}</Text>
-      {button('Confermo', () => { void controller.act('VOTE', 'CONFIRMED'); }, !canWrite)}
+      {button('Ancora presente', () => { void controller.act('VOTE', 'CONFIRMED'); }, !canWrite)}
       {button('Non più presente', () => { void controller.act('VOTE', 'NO_LONGER_PRESENT'); }, !canWrite)}
       {button('Rimuovi la mia conferma', () => { void controller.act('VOTE', 'NONE'); }, !canClean || snapshot.myVote === null)}
       {button(snapshot.following ? 'Non seguire più' : 'Segui segnalazione', () => { void controller.act('FOLLOW', snapshot.following ? 'OFF' : 'ON'); }, snapshot.following ? !canClean : !canWrite)}

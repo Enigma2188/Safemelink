@@ -29,6 +29,8 @@ const freshLocationFor = async (userId: string) => {
 };
 
 export const NeighborhoodNetworkService = {
+  listInvitations: NeighborhoodNetworkRepository.listInvitations,
+
   load: async () => {
     const [networks, invitations, discoveryOptIn] = await Promise.all([
       NeighborhoodNetworkRepository.getOverview(),
