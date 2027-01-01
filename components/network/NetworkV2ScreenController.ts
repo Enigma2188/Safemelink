@@ -106,7 +106,7 @@ export class NetworkV2ScreenController {
   private authChanged() {
     if (!this.active || this.disposed) return;
     const next = this.readKey(); if (next === this.key) return; this.key = next; this.reset();
-    if (next) void this.discover();
+    if (next) void this.discover(false, true);
   }
   start() {
     if (this.active || this.disposed) return; this.active = true;
@@ -137,7 +137,7 @@ export class NetworkV2ScreenController {
     }
     return false;
   }
-  async discover(nextPage = false): Promise<void> {
+  async discover(nextPage = false, autoSelect = false): Promise<void> {
     if (!this.ready() || this.lockedContext()) return;
     const last = nextPage ? this.state.territories.at(-1) : undefined;
     const epoch = this.epoch, generation = ++this.catalogGeneration; this.catalogAbort?.abort();
@@ -149,8 +149,12 @@ export class NetworkV2ScreenController {
     try {
       const territories = await this.repository.loadTerritories({ center: { latitude: this.viewport.latitude, longitude: this.viewport.longitude },
         radiusMeters: this.state.radius, pageSize: 50, after: last ? { code: last.code, id: last.territoryId } : undefined }, abort.signal);
-      if (this.current(epoch) && generation === this.catalogGeneration) this.publish({ territories,
-        territoryStatus: territories.length ? 'READY' : 'EMPTY', hasMoreTerritories: territories.length === 50 });
+      if (!this.current(epoch) || generation !== this.catalogGeneration) return;
+      this.publish({ territories, territoryStatus: territories.length ? 'READY' : 'EMPTY',
+        hasMoreTerritories: territories.length === 50 });
+      if (autoSelect && !nextPage && territories.length === 1) {
+        await this.chooseTerritory(territories[0].territoryId);
+      }
     } catch (error) { if (this.current(epoch) && generation === this.catalogGeneration) this.publish({ territoryStatus: 'ERROR', notice: networkV2ErrorText(error) }); }
   }
   async chooseTerritory(id: string): Promise<void> {

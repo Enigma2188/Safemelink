@@ -21,6 +21,9 @@ const MIN_RESTART_DELAY_MS = 1_500;
 const MAX_RESTART_DELAY_MS = 30_000;
 const RAPID_TERMINATION_MS = 3_000;
 const MAX_CONSECUTIVE_FAILURES = 5;
+const MAX_RECOGNIZER_SESSION_MS = 15 * 60_000;
+const SPEECH_IN_PROGRESS_MS = 30_000;
+const RESULT_GRACE_MS = 8_000;
 const CLOSE_RECHECK_MS = [3_000, 6_000, 12_000];
 const VOICE_TRIGGER_COOLDOWN_MS = 30_000;
 let recognitionOwnerSequence = 0;
@@ -385,26 +388,35 @@ export function VoiceProtectionLifecycle() {
           const unanswered = progress.unanswered;
           // Wait for late partial/final/nomatch callbacks. Never interrupt a new utterance.
           const stalled = progress.started === null && unanswered.length === 3 &&
-            now - unanswered[0] <= 75000 && now - unanswered[2] >= 8000 &&
+            now - unanswered[0] <= 75000 && now - unanswered[2] >= RESULT_GRACE_MS &&
             pulse.count >= 3 && now >= pulse.last && now - pulse.last <= 12000;
-          if (state === 'recognizing' && !gap && !stalled) {
+          // A provider can report "recognizing" without decoding anything.
+          // Replace long-lived sessions even when callbacks cannot prove a fault.
+          const recentSpeech = progress.started !== null && now - progress.started < SPEECH_IN_PROGRESS_MS;
+          const lastSpeechEnd = unanswered[unanswered.length - 1];
+          const waitingForResult = lastSpeechEnd !== undefined && now - lastSpeechEnd < RESULT_GRACE_MS;
+          const recentPartialMatch = partialMatchAt.current !== null && now - partialMatchAt.current <= 2_000;
+          const healthy = state === 'recognizing' && !gap && !stalled;
+          const renewalDue = healthy && now - recognitionStartedAtRef.current >= MAX_RECOGNIZER_SESSION_MS;
+          const renew = renewalDue && !recentSpeech && !waitingForResult && !recentPartialMatch;
+          if (healthy && !renew) {
             if (now - recognitionStartedAtRef.current >= 120000 && pulse.count >= 3 &&
                 now >= pulse.last && now - pulse.last <= 12000) consecutiveFailuresRef.current = 0;
             unknown = 0;
-            return monitor(15000);
+            return monitor(renewalDue ? 2500 : 15000);
           }
-          if (state !== 'inactive' && !gap && !stalled && ++unknown < 2) return monitor(2500);
+          if (!renew && state !== 'inactive' && !gap && !stalled && ++unknown < 2) return monitor(2500);
           console.warn('[VoiceProtection] native_health', {
-            category: state === 'inactive' ? 'inactive' : gap ? 'pulse_gap' : stalled ? 'no_decoder_response' : 'unconfirmed',
+            category: renew ? 'session_renewal' : state === 'inactive' ? 'inactive' : gap ? 'pulse_gap' : stalled ? 'no_decoder_response' : 'unconfirmed',
           });
           stopRecognition();
-          if (++consecutiveFailuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
+          if (!renew && ++consecutiveFailuresRef.current >= MAX_CONSECUTIVE_FAILURES) {
             await disableProtection(targetUserId, 'circuit_breaker');
             return;
           }
           VoiceProtectionRuntime.setRecognitionState(targetUserId, 'retrying');
           const restartGeneration = recognitionGenerationRef.current;
-          const retryDelay = consecutiveFailuresRef.current === 1 ? 250 :
+          const retryDelay = renew || consecutiveFailuresRef.current === 1 ? 250 :
             MIN_RESTART_DELAY_MS * 2 ** (consecutiveFailuresRef.current - 1);
           restartTimerRef.current = setTimeout(() => {
             restartTimerRef.current = null;
@@ -414,7 +426,8 @@ export function VoiceProtectionLifecycle() {
                 VoiceProtectionRuntime.isSOSSuspended(targetUserId) ||
                 VoiceProtectionRuntime.getScheduledSOS(targetUserId)) return;
             if (!VoiceProtectionService.isRunning()) return reportMissingService(targetUserId);
-            void startSession(targetUserId, true).catch(() => {
+            // Renewal preserves the active service and verified SOS state.
+            void startSession(targetUserId, !renew).catch(() => {
               if (activeUserIdRef.current === targetUserId && shouldListenRef.current &&
                   recognitionGenerationRef.current === restartGeneration + 1) reportMissingService(targetUserId);
             });

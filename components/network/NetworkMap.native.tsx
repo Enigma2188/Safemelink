@@ -100,6 +100,11 @@ function NativeSession({ onRetry, ...props }: NetworkMapProps & { onRetry: () =>
       provider={Platform.OS === 'android' && props.provider !== 'PLATFORM_DEFAULT' ? sdk?.PROVIDER_GOOGLE : undefined} initialRegion={{ ...props.camera.region }}
       userInterfaceStyle="dark" mapPadding={padding} showsUserLocation={false} showsMyLocationButton={false}
       followsUserLocation={false} toolbarEnabled={false} showsTraffic={false} showsIndoors={false} showsPointsOfInterest={props.showBasePlaces === true}
+      onPoiClick={props.showBasePlaces ? event => {
+        if (!alive.current || nativeState.current !== 'READY') return;
+        const name = event.nativeEvent.name?.trim();
+        if (name) props.onPlaceSelect?.(name.slice(0, 120));
+      } : undefined}
       rotateEnabled={false} pitchEnabled={false} moveOnMarkerPress={false}
       onPress={event => {
         if (!alive.current || nativeState.current !== 'READY' || !props.eventDraft || current.current.eventDraft !== props.eventDraft || event.nativeEvent.action === 'marker-press') return;

@@ -19,6 +19,7 @@ export type NetworkMapProps = Readonly<{
   /** Keep requestId stable to preserve user pan/zoom; change it for an explicit move. */
   camera: Readonly<{ requestId: string; region: NetworkMapRegion }>;
   showBasePlaces?: boolean;
+  onPlaceSelect?: (name: string) => void;
   selectedPublicId?: string | null;
   /** Explicit event draft only, never user GPS or a published marker. No server call. */
   eventDraft?: Readonly<{

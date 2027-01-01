@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCallback, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { supabaseConfig } from '@/backend/config';
 import { getSupabaseClient } from '@/backend/supabaseClient';
 import type { NetworkV2RpcClient } from '@/backend/repositories/NetworkV2Repository';
 import { createNetworkV2AppComposition, type NetworkV2AuthClient, type NetworkV2Composition } from '@/services/NetworkV2Composition';
@@ -25,8 +26,11 @@ function getComposition() {
     storage: AsyncStorage,
     client: client as unknown as NetworkV2RpcClient & NetworkV2AuthClient,
     createOperationId: () => createNetworkV2OperationId(bytes => { getRandomValues(bytes); }),
-    // World overview, not a fixed municipality or a device/user location.
-    initialRegion: { latitude: 0, longitude: 0, latitudeDelta: 120, longitudeDelta: 160 } });
+    // The Development pilot has a single public starting area. The server
+    // still decides which territories the signed-in user can access.
+    initialRegion: supabaseConfig.url === 'https://lwkxufnbjrpsehdkfmgy.supabase.co'
+      ? { latitude: 44.69887, longitude: 10.52859, latitudeDelta: 0.06, longitudeDelta: 0.06 }
+      : { latitude: 0, longitude: 0, latitudeDelta: 120, longitudeDelta: 160 } });
   return appComposition;
   } catch { return null; } // No credentials, SDK error or payload logging.
 }
@@ -42,7 +46,7 @@ export function NetworkAppScreen() {
   const mapsReady = Platform.OS === 'ios' || Constants.expoConfig?.extra?.androidMapsConfigured === true;
   return <View style={styles.root}>
     <View style={styles.toolbar}><Pressable accessibilityRole="button" onPress={() => setLegacy(v => !v)} style={styles.button}>
-      <Text style={styles.text}>{legacy ? 'Apri mappa NETWORK 2.0' : 'NETWORK precedente · accesso e consensi'}</Text>
+      <Text style={styles.text}>{legacy ? 'Apri mappa NETWORK 2.0' : 'NETWORK precedente'}</Text>
     </Pressable></View>
     {legacy ? <NetworkScreen /> : composition ? <NetworkV2Entry composition={composition} visible={visible} configuration={mapsReady ? 'READY' : 'MISSING'}
       mapProvider={Platform.OS === 'android' ? 'GOOGLE_ANDROID' : 'PLATFORM_DEFAULT'} onClose={() => router.back()} /> :

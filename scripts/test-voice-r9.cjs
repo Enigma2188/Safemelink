@@ -40,8 +40,47 @@ async function segment(f,gen=f.generation) {
     say(f,prev);assert.equal(f.requests,2);
     say(f);assert.equal(f.requests,3);
   });
-  await scenario('one hour of audio with no speech boundaries is insufficient',async f=>{
-    await pulse(f,720);assert.equal(f.starts,1);assert.equal(f.requests,0);
+  await scenario('silence alone does not trigger an early restart',async f=>{
+    await pulse(f,120);assert.equal(f.starts,1);assert.equal(f.requests,0);
+  });
+  await scenario('an eight-hour background session renews silently and accepts the current recognizer only',async f=>{
+    const firstGeneration = f.generation;
+    const initialQueries = f.remoteQueries;
+    // The provider claims to listen throughout, but produces no audio or speech events.
+    await f.advance(8 * 60 * 60_000);
+    assert.ok(f.starts >= 30 && f.starts <= 33);
+    assert.equal(f.remoteQueries, initialQueries);
+    assert.equal(f.status, 'listening');
+    assert.equal(f.requests, 0);
+    say(f, firstGeneration);
+    assert.equal(f.requests, 0);
+    say(f);
+    assert.equal(f.requests, 1);
+  });
+  await scenario('renewal waits for an utterance, then replaces a recognizer with a stale speech-start event',async f=>{
+    await f.advance(14 * 60_000 + 55_000);
+    f.events.speechstart();
+    await f.advance(25_000);
+    assert.equal(f.starts, 1);
+    await f.advance(10_000);
+    assert.equal(f.starts, 2);
+    assert.equal(f.status, 'listening');
+  });
+  await scenario('an SOS across the renewal deadline resumes with a new session only after confirmed closure',async f=>{
+    await f.advance(14 * 60_000 + 58_000);
+    say(f); assert.equal(f.requests, 1);
+    assert.ok(f.runtime.expediteScheduledSOS(owner)); assert.ok(f.runtime.claimDueSOS(owner));
+    const attempt = f.runtime.notifySOSExecutionStarted(owner);
+    await f.advance(60_000);
+    assert.equal(f.starts, 1);
+    f.runtime.notifySOSCompleted(owner, { event: { id: 'local', remoteSosId: 'remote' } }, attempt);
+    f.runtime.finishSOSExecution();
+    f.runtime.notifySOSClosed(owner, 'local', 'remote');
+    await f.advance(2_100);
+    assert.equal(f.starts, 2);
+    assert.equal(f.status, 'listening');
+    say(f);
+    assert.equal(f.requests, 2);
   });
   await scenario('late result, nomatch, stale generation and sparse events do not cause repairs',async f=>{
     for(const kind of ['result','nomatch']){

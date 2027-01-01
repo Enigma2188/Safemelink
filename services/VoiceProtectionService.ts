@@ -264,8 +264,8 @@ export const VoiceProtectionService = {
     const expiresAt = calculateExpiresAt(durationMinutes);
     await startNativeTask({
       taskName: 'SafeMeLinkVoiceProtection',
-      taskTitle: 'Protezione Vocale attiva',
-      taskDesc: 'SafeMeLink mantiene pronta la protezione locale.',
+      taskTitle: 'Servizio protezione vocale',
+      taskDesc: 'Apri SafeMeLink per verificare lo stato dell’ascolto.',
       taskIcon: {
         name: 'ic_launcher',
         type: 'mipmap',
@@ -314,8 +314,8 @@ export const VoiceProtectionService = {
       // Reuse the saved authorization and original expiry, never a fresh duration.
       await startNativeTask({
         taskName: 'SafeMeLinkVoiceProtection',
-        taskTitle: 'Protezione Vocale attiva',
-        taskDesc: 'SafeMeLink mantiene pronta la protezione locale.',
+        taskTitle: 'Servizio protezione vocale',
+        taskDesc: 'Apri SafeMeLink per verificare lo stato dell’ascolto.',
         taskIcon: { name: 'ic_launcher', type: 'mipmap' },
         color: '#7868FF',
         foregroundServiceType: ['microphone', 'location', 'specialUse'],

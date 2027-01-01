@@ -40,8 +40,9 @@ test('native route creates no SDK/composition with gate OFF and retains one owne
     'expo-crypto':{getRandomValues:bytes=>require('node:crypto').webcrypto.getRandomValues(bytes)},
     'expo-router':{useRouter:()=>({back(){}}),useFocusEffect:effect=>{focusEffect=effect;}},'expo-constants':{default:{get expoConfig(){return{extra:{androidMapsConfigured:configured}};}}},
     '@react-native-async-storage/async-storage':{default:{}},
+    '@/backend/config':{supabaseConfig:{url:'https://lwkxufnbjrpsehdkfmgy.supabase.co'}},
     '@/backend/supabaseClient':{getSupabaseClient(){sdkCalls++;return client;}},
-    '@/services/NetworkV2Composition':{createNetworkV2AppComposition(options){created++;assert.equal(options.client,client);assert.equal(options.enabled,true);assert.equal(options.initialRegion.latitudeDelta,120);assert.match(options.createOperationId(),/^[0-9a-f-]{36}$/);return owner;}},
+    '@/services/NetworkV2Composition':{createNetworkV2AppComposition(options){created++;assert.equal(options.client,client);assert.equal(options.enabled,true);assert.equal(options.initialRegion.latitudeDelta,0.06);assert.equal(options.initialRegion.latitude,44.69887);assert.match(options.createOperationId(),/^[0-9a-f-]{36}$/);return owner;}},
     '@/services/NetworkV2AppGate':gate,'./NetworkScreen':{NetworkScreen:'Legacy'},'./NetworkV2Entry.native':{NetworkV2Entry:'RealV2'}
   });
   const renderOnce=()=>{cursor=0;return module.NetworkAppScreen();};

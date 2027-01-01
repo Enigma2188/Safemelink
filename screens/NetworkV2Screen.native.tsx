@@ -17,6 +17,8 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
   const state = useSyncExternalStore(runtime.subscribe, runtime.getState, runtime.getState);
   const { height, width } = useWindowDimensions(); const wide = width >= 1024;
   const [places, setPlaces] = useState(false);
+  const [placeName, setPlaceName] = useState<string | null>(null);
+  const [territoryPicker, setTerritoryPicker] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [headerHeight, setHeaderHeight] = useState(200), [stageHeight, setStageHeight] = useState(height), [listLimit, setListLimit] = useState(30);
   useEffect(() => {
@@ -34,8 +36,10 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
   }, [runtime, visible, places]);
   const draft = state.draft, locked = draft?.state === 'SUBMITTING' || draft?.state === 'UNKNOWN';
   const choosingPoint = state.panel === 'DRAFT' && !!draft && !draft.locked;
-  const expanded = state.panel !== 'NONE' || !state.territory;
-  const panelHeight = expanded ? Math.max(140, Math.min(choosingPoint && !draft?.confirmed ? 190 : wide ? 620 : stageHeight * 0.54, Math.max(100, stageHeight - headerHeight - 20))) : 136;
+  const pickingTerritory = territoryPicker && !state.territory && !places;
+  const showPanel = state.panel !== 'NONE' || pickingTerritory;
+  const closePanel = () => { setTerritoryPicker(false); runtime.closePanel(); };
+  const panelHeight = showPanel ? Math.max(140, Math.min(choosingPoint && !draft?.confirmed ? 190 : wide ? 620 : stageHeight * 0.54, Math.max(100, stageHeight - headerHeight - 20))) : 0;
   const rows = state.feed.snapshot.markers.filter((marker): marker is NetworkOperationalMarkerV2 => marker.kind === 'OPERATIONAL_EVENT' && state.clusterIds.includes(marker.publicId));
   const button = (label: string, action: () => void, disabled = false) => <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
     onPress={action} style={[s.button, disabled && s.disabled]}><Text style={s.buttonText}>{label}</Text></Pressable>;
@@ -45,8 +49,8 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
   return <SafeAreaView style={s.root} edges={['top', 'bottom']}><KeyboardAvoidingView style={s.root}
     behavior={Platform.OS === 'ios' ? 'padding' : Platform.OS === 'android' ? 'height' : undefined}>
     <View style={s.stage} onLayout={event => setStageHeight(event.nativeEvent.layout.height)}>
-      <NetworkMapConnected controller={runtime.map} configuration={configuration} provider={mapProvider} camera={state.camera} selectedPublicId={state.selectedId} showBasePlaces={places && state.panel === 'NONE'}
-        contentInsets={{ top: headerHeight + 8, bottom: wide ? 16 : panelHeight + 16, right: wide ? 440 : 8, left: 8 }}
+      <NetworkMapConnected controller={runtime.map} configuration={configuration} provider={mapProvider} camera={state.camera} selectedPublicId={state.selectedId} showBasePlaces={places && !showPanel} onPlaceSelect={setPlaceName}
+        contentInsets={{ top: headerHeight + 8, bottom: wide ? 16 : panelHeight + 16, right: wide && showPanel ? 440 : 8, left: 8 }}
         onViewportChange={region => runtime.setViewport(region)} onSelect={selection => { setListLimit(30); runtime.showEvents(selection); }}
         eventDraft={choosingPoint ? { point: draft?.point ?? null, onChoose: point => runtime.chooseEventPoint(point) } : undefined} />
       <View style={[s.header, wide && s.headerWide, { maxHeight: stageHeight * 0.45 }]} onLayout={event => setHeaderHeight(event.nativeEvent.layout.height)}>
@@ -57,13 +61,13 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
           <View style={s.row}>
             {([false,true] as const).map(value => <Pressable key={String(value)} accessibilityRole="button"
               accessibilityState={{ selected: places === value, disabled: !!locked }}
-              disabled={!!locked} onPress={() => { runtime.closePanel(); setPlaces(value); }}
+              disabled={!!locked} onPress={() => { closePanel(); setPlaceName(null); setFiltersOpen(false); setPlaces(value); }}
               style={[s.chip, s.flex, places === value && s.segmentSelected]}>
               <Text style={[s.body, places === value && s.segmentSelectedText]}>{value ? 'Posti' : 'Segnalazioni'}</Text>
             </Pressable>)}
           </View>
           <View style={s.row}>
-            {button('Esplora qui', () => { void runtime.discover(); }, !state.authenticated || state.territoryStatus === 'LOADING' || locked)}
+            {button('Esplora qui', () => { setPlaces(false); setTerritoryPicker(true); void runtime.discover(false, true); }, !state.authenticated || state.territoryStatus === 'LOADING' || locked)}
             <Pressable accessibilityRole="button" accessibilityLabel="Filtri territoriali" accessibilityState={{ expanded: filtersOpen }}
               onPress={() => setFiltersOpen(value => !value)} style={s.secondaryButton}><Ionicons name="options-outline" size={18} color="#BDE9FF" /><Text style={s.body}>Filtri</Text></Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Nuova segnalazione" accessibilityState={{ disabled: !state.territory || !state.authenticated || locked }}
@@ -71,15 +75,21 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
               style={[s.reportButton, (!state.territory || !state.authenticated || locked) && s.disabled]}>
               <Ionicons name="add" size={22} color="#062337" /><Text style={s.reportText}>Segnala</Text></Pressable>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
+          {filtersOpen && !places ? <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
             <Pressable accessibilityRole="button" accessibilityState={{ selected: state.categoryId === null }} onPress={() => { void runtime.setFilters({ categoryId: null }); }}
               style={[s.chip, state.categoryId === null && s.selected]}><Text style={s.body}>Tutte</Text></Pressable>
             {NETWORK_CATEGORY_IDS_V2.map(id => <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: state.categoryId === id }}
               onPress={() => { void runtime.setFilters({ categoryId: state.categoryId === id ? null : id }); }} style={[s.chip, { borderColor: NETWORK_CATEGORY_REGISTRY_V2[id].color }, state.categoryId === id && s.selected]}>
               <Ionicons name={categoryIcons[NETWORK_CATEGORY_REGISTRY_V2[id].iconId]} size={18} color={NETWORK_CATEGORY_REGISTRY_V2[id].color} />
               <Text style={[s.body, { color: NETWORK_CATEGORY_REGISTRY_V2[id].color }]}>{NETWORK_CATEGORY_REGISTRY_V2[id].label}</Text></Pressable>)}
-          </ScrollView>
-          {filtersOpen ? <>
+          </ScrollView> : null}
+          {!state.territory && !showPanel && !places ? <Text style={s.muted} accessibilityLiveRegion="polite">
+            {state.territoryStatus === 'LOADING' ? 'Cerco un territorio disponibile…' : state.territoryStatus === 'ERROR'
+              ? 'Ricerca non riuscita. Riprova con Esplora qui.' : state.territoryStatus === 'EMPTY'
+              ? 'Nessun territorio in questa zona. Sposta la mappa e tocca Esplora qui.'
+              : 'Tocca Esplora qui per scegliere un territorio.'}
+          </Text> : null}
+          {filtersOpen && !places ? <>
             <Text style={s.muted}>Raggio dalla zona esplorata</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>
               {[1000, 2500, 5000, 10000].map(radius => <Pressable key={radius} accessibilityRole="button" accessibilityLabel={`Raggio ${radius / 1000} km`}
@@ -95,12 +105,20 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
           </> : null}
         </ScrollView>
       </View>
-      <View accessibilityLabel="Pannello NETWORK V2" style={[s.panel, wide ? s.panelWide : s.panelMobile, { height: panelHeight }]}>
+      {!showPanel && state.territory && !places ? <View style={s.mapQuickActions}>
+        {button('Elenco', () => { setListLimit(30); runtime.showEvents(); })}
+        {button('Storico', () => { void runtime.showRecentHistory(); }, !!locked)}
+      </View> : null}
+      {!showPanel && places && placeName ? <View accessibilityLiveRegion="polite" style={s.placeCard}>
+        <Text style={[s.title, s.flex]}>{placeName}</Text>
+        {button('Chiudi', () => setPlaceName(null))}
+      </View> : null}
+      {showPanel ? <View accessibilityLabel="Pannello NETWORK V2" style={[s.panel, wide ? s.panelWide : s.panelMobile, { height: panelHeight }]}>
         <View style={s.handle} accessible={false} />
         <View style={s.row}><Text style={[s.title, s.flex]}>{state.panel === 'DRAFT' ? 'Nuova segnalazione' : state.panel === 'DETAIL' ? 'Dettaglio' : state.panel === 'LIST' ? 'Segnalazioni' : state.panel === 'HISTORY' ? 'Archivio territoriale' : state.panel === 'RECENT' ? 'Storico' : state.panel === 'OWN' ? 'I miei invii' : 'Territorio'}</Text>
           {button('Storico · 7 giorni', () => { void runtime.showRecentHistory(); }, !state.territory || locked)}
           {state.panel !== 'NONE' ? button('Aggiorna', () => { if (state.panel === 'OWN') void runtime.showOwn(); else if (state.panel === 'HISTORY') void runtime.showHistory(); else if (state.panel === 'RECENT') void runtime.showRecentHistory(); else void runtime.refresh(); }, state.feed.status === 'LOADING') : null}
-          {expanded && (state.territory || state.panel !== 'NONE') ? button('Mappa', () => runtime.closePanel()) : null}</View>
+          {button('Mappa', closePanel)}</View>
         <ScrollView keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets contentContainerStyle={s.content}>
           {!state.authenticated ? <Text style={s.body}>Sessione assente o non verificata. Nessun dato NETWORK viene caricato.</Text> : null}
           {state.notice ? <Text accessibilityLiveRegion="polite" style={s.warning}>{state.notice}</Text> : null}
@@ -213,7 +231,7 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
             {rows.length > listLimit ? button('Mostra altre segnalazioni', () => setListLimit(value => value + 30)) : null}
           </> : places ? <Text style={s.body}>Luoghi di interesse indicati dalla cartografia.</Text> : !state.territory ? <>
             <Text style={s.body}>{state.territoryStatus === 'LOADING' ? 'Caricamento territori autorizzati…' : state.territoryStatus === 'EMPTY' ? 'Nessun territorio disponibile qui. Sposta la mappa e cerca di nuovo.' : 'Sposta la mappa e cerca, poi scegli un territorio.'}</Text>
-            {state.territories.map(territory => <Pressable key={territory.territoryId} accessibilityRole="button" onPress={() => { void runtime.chooseTerritory(territory.territoryId); }} style={s.card}>
+            {state.territories.map(territory => <Pressable key={territory.territoryId} accessibilityRole="button" onPress={() => { setTerritoryPicker(false); void runtime.chooseTerritory(territory.territoryId); }} style={s.card}>
               <Text style={s.body}>{territory.label}</Text><Text style={s.muted}>{territory.geometrySource} · {territory.geometryLicense}</Text>
             </Pressable>)}
             {state.hasMoreTerritories ? button('Altri territori', () => { void runtime.discover(true); }) : null}
@@ -221,12 +239,15 @@ export function NetworkV2Screen({ runtime, configuration, onClose, socialSlots, 
             {button('Elenco', () => { setListLimit(30); runtime.showEvents(); })}
             {button('Aggiorna', () => { void runtime.refresh(); }, state.feed.status === 'LOADING')}</View>}
         </ScrollView>
-      </View>
+      </View> : null}
     </View>
   </KeyboardAvoidingView></SafeAreaView>;
 }
 const categoryIcons = { shield: 'shield-checkmark-outline', road: 'car-outline', lightbulb: 'bulb-outline', leaf: 'leaf-outline', information: 'information-circle-outline' } as const;
 const s = StyleSheet.create({
+  mapQuickActions: { position: 'absolute', bottom: 12, left: 12, flexDirection: 'row', gap: 8 },
+  placeCard: { position: 'absolute', bottom: 78, left: 12, right: 12, padding: 14, borderRadius: 16,
+    backgroundColor: '#10263B', flexDirection: 'row', alignItems: 'center', gap: 8 },
   miniInput: { minHeight: 44, borderRadius: 10, borderWidth: 1, borderColor: '#4C8696', padding: 10, color: '#E2ECF6' }, root: { flex: 1, backgroundColor: '#08182C' }, stage: { flex: 1, overflow: 'hidden' }, flex: { flex: 1, minWidth: 0 },
   header: { position: 'absolute', top: 8, left: 12, right: 12, padding: 12, borderRadius: 24, backgroundColor: '#10263BF5', borderWidth: 1, borderColor: '#397F94' }, headerWide: { right: 440 },
   headerContent: { gap: 10 },

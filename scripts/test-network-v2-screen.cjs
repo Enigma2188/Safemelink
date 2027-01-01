@@ -68,6 +68,19 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
     await r.chooseTerritory(id(100)); assert.equal(r.getState().feed.snapshot.markers[0].territoryId, id(100));
     r.dispose(); assert.equal(timers.size, 0);
   });
+  await test('authorized single territory opens at startup', async () => {
+    const h = harness();
+    h.setHook(name => name === 'list_network_event_territories_v2' ? reply([{
+      territoryId: id(99), code: 'synthetic-99', label: 'Synthetic pilot',
+      publicCenter: { latitude: 0.25, longitude: 0.25 }, locationPolicyVersion: 'synthetic',
+      geometrySource: 'synthetic', geometryLicense: 'test-only', geometryVersion: '1',
+    }]) : undefined);
+    h.runtime.start(); await flush();
+    assert.equal(h.runtime.getState().territory?.territoryId, id(99));
+    assert.equal(h.runtime.getState().camera.region.latitude, 0.25);
+    assert.equal(h.runtime.getState().panel, 'NONE');
+    h.runtime.dispose();
+  });
   await test('manual event selection requires confirmation; double publish uses one operation, PENDING never enters map', async () => {
     const h = await initialized(), r = h.runtime; r.beginDraft();
     r.editDraft({ categoryId: 'LIGHTING', subject: 'Test lampione', placeLabel: 'Via di prova', description: 'Synthetic event description.' }); await r.publishDraft();
@@ -142,6 +155,18 @@ const test = async (name, run) => { await run(); passed++; console.log(`PASS ${n
       let closed = 0;
       const render = () => { hooks = state; state.i = 0; return screen({ runtime: r, configuration: 'MISSING', onClose: () => closed++ }); };
       let tree = render(); assert.ok(nodes(tree).some(n => n.type === 'ConnectedMap'));
+      const mainPanel = node => node.props?.accessibilityLabel === 'Pannello NETWORK V2';
+      assert.equal(nodes(tree).some(mainPanel), false);
+      nodes(tree).find(n => n.type === 'Button' && text(n) === 'Posti').props.onPress();
+      tree = render();
+      assert.equal(nodes(tree).some(mainPanel), false);
+      const placesMap = nodes(tree).find(n => n.type === 'ConnectedMap');
+      assert.equal(placesMap.props.showBasePlaces, true);
+      placesMap.props.onPlaceSelect('Parco di prova');
+      assert.ok(text(render()).includes('Parco di prova'));
+      nodes(render()).find(n => n.type === 'Button' && text(n) === 'Segnalazioni').props.onPress();
+      tree = render();
+
       const filters = nodes(tree).find(n => n.props?.accessibilityLabel === 'Filtri territoriali');
       assert.ok(filters); assert.equal(filters.props.accessibilityState.expanded, false);
       assert.equal(text(tree).includes('Archivio territoriale'), false);
